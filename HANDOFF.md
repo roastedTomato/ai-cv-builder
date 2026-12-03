@@ -1,22 +1,23 @@
-# 第五阶段交接：目标职位、版本来源与文字模拟面试
+# 第六阶段交接：移除悉尼测试站点 NAT Gateway
 
 ## 最终结果
 
-- 目标职位支持粘贴招聘要求，或提取 DOCX/DOC/PDF 文本后由用户确认；可查看和修改当前要求。简历版本保留生成或保存时的要求快照及真实来源，页面以气泡和连线展示分支，来源版本删除后仍保留历史提示。
-- 模拟面试按所选简历版本及要求快照一次生成 12 道题和各题的“参考回答要点”，默认折叠。用户可逐题提交评价，或填完后统一提交；草稿自动保存在 MySQL，未提交草稿不进入 AI 评价。反馈只显示简短评价和回答要点；失败时保留已有题目、草稿、回答及已完成评价。每个职位只保留最近一场面试。
-- 本地和云端使用同一套 MySQL 业务表；新增的 `002_interview_answered_at.sql` 迁移记录回答提交时间，以区分草稿。旧 DynamoDB 数据不迁移。云端测试站点为 https://d3ulmxnj3b2vqv.cloudfront.net/ 。
+- `cvbuilder-sydney-test` 的 API 和后台 Worker Lambda 已移出 VPC，通过 IAM 授权的同步调用访问私网 Data Lambda；Data Lambda 继续连接私有 RDS MySQL，并通过 Secrets Manager interface endpoint 读取数据库凭据。现有业务表、数据、Cognito、CloudFront 和 S3 保留。
+- 第一轮部署保留 NAT，用户确认新架构的网页关键流程通过。第二轮 CloudFormation 变更集只删除 `NatGateway`、`NatElasticIp` 和 `PrivateDefaultRoute`；2026-12-04（新西兰时间）更新完成，堆栈为 `UPDATE_COMPLETE`、`RemoveNat=true`，原 NAT 状态为 `deleted`，原弹性公网 IP 已释放。用户确认删除后的网页复验通过。
+- 阶段代码已推送至 GitHub 分支 `codex/stage6-remove-nat`，提交 `a900ff6`。部署配置包含 `RemoveNat=true` 和 Data Lambda 镜像仓库，避免后续部署意外恢复 NAT。
 
 ## 测试与验收结果
 
-- 本地后端完整测试：`.venv/bin/python -m unittest discover -s tests -q`，159 项运行成功，其中 13 项因未设置对应环境条件而跳过。前端测试 `npm test`：18 项通过；`npm run build` 和 `git diff --check` 通过。测试使用虚构数据。
-- MySQL 的前置验收见 `docs/mysql-local-acceptance.md`。本阶段代码测试覆盖 12 题生成、参考要点事实约束、草稿与提交状态、逐题和统一评价，以及云端后台任务失败后保留已完成反馈。此次会话未重新执行需要 `CV_MYSQL_TEST_DATABASE` 的数据库集成测试，也未重新渲染三套 DOCX/PDF 模板。
-- 用户已确认本地手动测试通过；随后自行执行 AWS 部署、数据库迁移和页面发布，并确认云端手动测试通过。主 Agent 未执行 AWS 部署或云端验收。
+- 本地完整后端测试运行 187 项，其中 14 项因环境条件跳过，其余通过；前端 20 项测试、生产构建、`sam validate --lint` 和 `git diff --check` 通过。虚构测试库的 MySQL 集成测试 11 项通过。
+- 云端只读检查：私网 Data Lambda 与 API 到数据库的调用均返回 200，站点返回 200，未登录 API 返回 401，数据 Lambda 告警为 `OK`。用户分别确认保留 NAT 和删除 NAT 后的网页手动验收通过。
+- 最后一次 Cost Explorer 查询显示 `APS2-NatGateway-Hours` 在 12 月 1、2、3 日分别为 24、24、11 小时，12 月 4 日为 0 小时；全部仍标记为估算数据，且删除当天的用量尚未补齐。用户知悉账单延迟并同意先关闭阶段；正式账单更新后仍需核对 NAT 小时用量不再增长。
 
 ## 已知限制
 
-- 测试站点仅供虚构数据验证，不面向真实用户。岗位简历仍作为“未经事实核验”草稿展示，导出前由用户核对。扫描版 PDF 不支持 OCR；仅支持管理员提供的三套规范化 DOCX 模板。
-- 云端数据库、NAT、日志和 OpenAI API 会持续产生费用；预算提醒不限制实际支出。此测试部署使用 RDS 主账号，正式运营前需改用最小权限应用账号。
+- 账单可能补记删除前的小时用量；累计费用上升不代表 NAT 重新运行。继续在 Cost Explorer 按 `EC2 - Other` 和 `APS2-NatGateway-Hours` 核对最终用量。Secrets Manager endpoint、RDS、Lambda、S3、日志及 OpenAI API 仍会计费。
+- 当前云端镜像构建自当时的工作区，其中另有未提交的千问试验代码；该试验默认未启用，且未包含在阶段六 GitHub 提交中。若要从 GitHub 精确复现当前镜像，需先单独处理该工作区差异。
+- 预算提醒截图显示收件人 `0/1 email verified`；未验证前可能收不到通知。预算只提醒，不会自动停用资源。
 
 ## 下一阶段起点
 
-- 根据测试环境的实际费用决定是否继续保留。正式运营、面向中国大陆用户、正式域名和语音面试需另行确认需求并制定新阶段计划。
+- 在账单数据刷新后核对 NAT 小时用量，并处理预算通知邮箱验证。千问接入草案仍待单独确认，不属于本阶段交付。
