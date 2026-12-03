@@ -89,6 +89,45 @@ class FakeS3:
 
 
 class CloudTaskTests(unittest.TestCase):
+    def test_lost_claim_response_keeps_owned_task_running(self):
+        class LostClaimStore(FakeStore):
+            def update_task(self, task_id, patch):
+                result = super().update_task(task_id, patch)
+                if patch.get("status") == "running":
+                    raise RuntimeError("fictional lost response")
+                return result
+
+        self.store = LostClaimStore()
+        self.store.queue("generate_version", {"job_id": "fictional-job", "job_text": "虚构测试岗位"})
+        generated = read_json(ROOT / "fixtures/generated-resume.sample.json")
+        with patch("cvbuilder.cloud_tasks.ai.generate_resume_from_job_unchecked", return_value=generated) as ai_call:
+            result = self.run_task()
+        self.assertEqual(result["status"], "succeeded")
+        ai_call.assert_called_once()
+
+    def test_lost_success_response_does_not_mark_task_failed(self):
+        class LostSuccessStore(FakeStore):
+            def update_task(self, task_id, patch):
+                result = super().update_task(task_id, patch)
+                if patch.get("status") == "succeeded":
+                    raise RuntimeError("fictional lost response")
+                return result
+
+        self.store = LostSuccessStore()
+        self.store.queue("generate_version", {"job_id": "fictional-job", "job_text": "虚构测试岗位"})
+        generated = read_json(ROOT / "fixtures/generated-resume.sample.json")
+        with patch("cvbuilder.cloud_tasks.ai.generate_resume_from_job_unchecked", return_value=generated):
+            result = self.run_task()
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(self.store.get_task("fictional-task")["status"], "succeeded")
+
+    def test_default_store_uses_private_data_lambda_proxy(self):
+        with patch("cvbuilder.remote_mysql_storage.RemoteMySQLStore") as proxy:
+            proxy.return_value.get_task.return_value = None
+            with self.assertRaises(KeyError):
+                process_task("fictional-user-a", "fictional-task", s3_client=FakeS3(), bucket="fictional-bucket")
+        proxy.assert_called_once_with("fictional-user-a")
+
     def setUp(self):
         self.store = FakeStore()
         self.s3 = FakeS3()

@@ -267,8 +267,8 @@ def _export(task_id: str, user_id: str, store: Any, task_input: dict[str, Any], 
 def process_task(user_id: str, task_id: str, *, store: Any = None, s3_client: Any = None, bucket: str | None = None) -> dict[str, Any]:
     """Execute one queued task; return its final public status record."""
     if store is None:
-        from .mysql_storage import MySQLStore as CloudStore
-        store = CloudStore(user_id)
+        from .remote_mysql_storage import RemoteMySQLStore
+        store = RemoteMySQLStore(user_id)
     task = store.get_task(task_id)
     if not task:
         raise KeyError(task_id)
@@ -279,12 +279,20 @@ def process_task(user_id: str, task_id: str, *, store: Any = None, s3_client: An
         s3_client = boto3.client("s3")
     s3 = s3_client
     bucket = bucket or os.environ["CV_FILES_BUCKET"]
+    claim = uuid.uuid4().hex
+    task_input = task.get("input") or {}
+    claimed_input = {**task_input, "_worker_claim": claim}
     try:
-        store.update_task(task_id, {"status": "running"})
+        store.update_task(task_id, {"status": "running", "input": claimed_input})
     except ValueError:
         # Another Lambda invocation claimed this task after the initial read.
         return store.get_task(task_id)
-    task_input = task.get("input") or {}
+    except Exception:
+        current = store.get_task(task_id)
+        if not current or current.get("status") != "running" or (current.get("input") or {}).get("_worker_claim") != claim:
+            if current and current.get("status") != "queued":
+                return current
+            raise
     try:
         if task["kind"] == "import":
             result = _import_resume(task_id, user_id, task_input, bucket, s3)
@@ -309,8 +317,17 @@ def process_task(user_id: str, task_id: str, *, store: Any = None, s3_client: An
             result_key = f"results/{user_id}/{task_id}.json"
             s3.put_object(Bucket=bucket, Key=result_key, Body=encoded, ContentType="application/json")
             result = {"result_key": result_key}
-        return store.update_task(task_id, {"status": "succeeded", "result": result, "error": None})
+        try:
+            return store.update_task(task_id, {"status": "succeeded", "result": result, "error": None})
+        except Exception:
+            current = store.get_task(task_id)
+            if current and current.get("status") == "succeeded":
+                return current
+            raise
     except Exception as exc:
+        current = store.get_task(task_id)
+        if current and current.get("status") == "succeeded":
+            return current
         LOGGER.error("Task failed kind=%s type=%s", task.get("kind"), type(exc).__name__)
         if isinstance(exc, TaskFailure):
             error = {"code": exc.code, "message": exc.message}
@@ -339,7 +356,13 @@ def process_task(user_id: str, task_id: str, *, store: Any = None, s3_client: An
                                                expected_status=session["status"])
                 except (KeyError, ValueError):
                     pass
-        return store.update_task(task_id, {"status": "failed", "result": None, "error": error})
+        try:
+            return store.update_task(task_id, {"status": "failed", "result": None, "error": error})
+        except Exception:
+            current = store.get_task(task_id)
+            if current and current.get("status") == "failed":
+                return current
+            raise
     finally:
         if task.get("kind") in {"import", "extract_job"}:
             try:

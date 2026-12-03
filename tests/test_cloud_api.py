@@ -10,6 +10,12 @@ from cvbuilder import cloud
 
 
 class CloudApiTests(unittest.TestCase):
+    def test_cloud_store_uses_private_data_lambda_proxy(self):
+        with patch("cvbuilder.cloud.RemoteMySQLStore") as proxy:
+            result = cloud.cloud_store("fictional-user-a")
+        proxy.assert_called_once_with("fictional-user-a")
+        self.assertIs(result, proxy.return_value)
+
     def test_s3_upload_urls_use_signature_v4(self):
         with patch("boto3.client") as create:
             cloud.aws_client("s3")

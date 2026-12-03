@@ -236,7 +236,7 @@ async function saveVersion(asNew: boolean): Promise<boolean> {
       saveFeedback.value = { text: message, error: false };
       notify(message);
     } else {
-      saveFeedback.value = null;
+      saveFeedback.value = { text: `V${next.number} 已保存。`, error: false };
     }
     return true;
   } catch (error) {

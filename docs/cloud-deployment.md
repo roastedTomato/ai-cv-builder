@@ -1,54 +1,48 @@
-# 悉尼 MySQL 云端测试环境部署
+# 第六阶段：悉尼测试站点无 NAT 部署
 
-本说明用于第五阶段开始前的云端 MySQL 准备工作。只使用明确标记的虚构测试账号和数据。保留现有 CloudFront、API Gateway、Cognito、Lambda、临时 S3 桶和 OpenAI 密钥；业务数据改存私有 RDS for MySQL 8.4.9。实际面向用户的第五阶段功能仍以 `IMPLEMENTATION_PLAN.md` 为准。
+本说明只用于 `cvbuilder-sydney-test` 的测试环境。保留现有私有 RDS MySQL、数据、Cognito、CloudFront、API Gateway、S3、OpenAI 密钥及 MySQL 迁移历史。旧 DynamoDB 数据不会恢复。只使用明确标记的虚构测试账号和资料。部署和云端验收由用户执行，主 Agent 不操作 AWS。
 
-## 旧环境状态
+## 架构与费用
 
-2026-11-23，AWS 账号 `349744180219` 的 `ap-southeast-2` 区域中，`cvbuilder-sydney-test` 堆栈原有 `RecordsTable` 物理表 `cvbuilder-sydney-test-RecordsTable-O1Y6B9ECT96V` 已按用户要求删除，且没有迁移数据。旧 API 在切换并建表前不可用。旧 CloudFormation 模板仍声明该已删除表；本次模板更新移除该资源，部署前应查看变更集和堆栈漂移。不要用旧模板再次部署。
+公开 API Lambda 和 AI 后台 Lambda 不再加入 VPC；它们经 AWS Lambda 的默认网络访问 OpenAI、S3、Secrets Manager 和 Lambda API，并通过 IAM 限定的同步 Invoke 调用新的 `DataFunction`。数据 Lambda 和建表 Lambda 仍在私有子网，仅连接私有 RDS 和 Secrets Manager interface endpoint；S3 gateway endpoint 保留。数据库保持 `PubliclyAccessible: false`，数据 Lambda 没有公开事件、URL 或 API 路由。
 
-## 费用与边界
+数据库操作现在多一次同步 Lambda 调用；超过内部 5 MB 响应上限时，结果暂存到现有私有 S3 桶供调用方读取并清理。若请求本身过大、私网函数超时或临时存储失败，调用方会收到错误。第一轮验收应特别检查页面保存、并发编辑和较长的虚构测试简历；不要在未验证这些路径时移除 NAT。
 
-按 730 小时/月、单可用区 `db.t4g.micro`、20 GB gp3、一个 NAT 网关和一个公网 IPv4 估算。2026-11-23 从 AWS 官方 Price List 核对的悉尼费率如下，均未扣除账号额度或抵扣：
+按悉尼区 730 小时/月估算，未扣账号抵扣、未含税与独立计费的 OpenAI API：
 
-| 固定资源 | 费率 | 730 小时/月估算 |
+| 固定资源 | 费率或用量 | 每月 |
 | --- | ---: | ---: |
 | RDS MySQL `db.t4g.micro` | US$0.025/小时 | US$18.25 |
 | RDS gp3 20 GB | US$0.138/GB 月 | US$2.76 |
-| NAT 网关 | US$0.059/小时 | US$43.07 |
-| NAT 公网 IPv4 | US$0.005/小时 | US$3.65 |
+| Secrets Manager interface endpoint，两个可用区 | US$0.013/小时/区 | US$18.98 |
+| 第一轮额外保留的 NAT Gateway | US$0.059/小时 | US$43.07 |
+| 第一轮额外保留的 NAT 公网 IPv4 | US$0.005/小时 | US$3.65 |
 
-上述固定部分约 **US$67.73/月**；加上原有 API、Lambda、S3、CloudFront、日志等规划量，`python3 infra/cost_estimate.py` 给出 **US$69.64–76.13/月**。这不是封顶费用，尚未计入 NAT 数据处理、跨可用区传输、额外备份/快照、CPU 突发、税和独立计费的 OpenAI API。[RDS 定价](https://aws.amazon.com/rds/mysql/pricing/)、[NAT 与公网 IPv4 定价](https://aws.amazon.com/vpc/pricing/)可用于重新核对。用户已批准部署并将项目预算提醒改为 **US$100/月**；预算只是提醒，不会停机。为避免替换预算资源，CloudFormation 中原有 `-monthly-usd50` 名称暂保留，实际提醒阈值以 `BudgetLimit` 为准。部署前在 AWS Pricing Calculator 复核本区域价格，并核对 AWS 当前实际用量和 OpenAI 用量。
+第一轮重叠运行的固定部分约 **US$86.71/月**；第二轮移除 NAT 后约 **US$39.99/月**。包含 Lambda、额外数据 Lambda 调用、API Gateway、S3、CloudFront、CloudWatch、Secrets Manager、ECR 等低用量规划值后，执行 `python3 infra/cost_estimate.py` 得到第一轮 **US$88.67–95.71/月**，第二轮 **US$41.95–48.99/月**。固定部分相较原 NAT 架构每月减少约 **US$27.74**。这是低流量测试站点的规划区间，不是封顶费；endpoint 还按流量收取约 US$0.01/GB 起，额外 Lambda 调用、跨可用区流量、备份、CPU 突发、税和 OpenAI API 可能增加费用。费率来源为 AWS Price List（RDS、NAT、gp3 于 2026-11-23，endpoint 于 2026-12-04）；部署前复核 [RDS 定价](https://aws.amazon.com/rds/mysql/pricing/)、[VPC/NAT 定价](https://aws.amazon.com/vpc/pricing/)和 [PrivateLink 定价](https://aws.amazon.com/privatelink/pricing/)。现有 US$100/月预算仅提醒，不会停机。
 
-数据库仅在两段私有子网内，禁止公网访问。API、后台和建表 Lambda 进入同一 VPC，通过一个 NAT 网关访问 OpenAI、Secrets Manager 和 Lambda API；S3 走网关型 VPC endpoint。[Lambda 接入 VPC 后需要显式外网路径](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-internet.html)。单 NAT 网关是测试环境的成本折中，所在可用区故障会影响私网出站。数据库为单可用区，不能作为生产高可用设计。
+<a id="构建部署和建表"></a>
 
-## 构建、部署和建表
+## 第一轮：保留 NAT，切换调用路径
 
-需要 AWS CLI、SAM CLI、Docker、Node.js 24+、Python 3.11+ 和目标账号的部署权限。部署前用 `aws sts get-caller-identity` 核对账号；查看 `cvbuilder-sydney-test` 的 CloudFormation 变更集，确保 Cognito、站点桶、临时桶及 OpenAI Secret 不被替换或删除。不要在命令行、仓库或日志中写数据库或 OpenAI 密码。
+需要 AWS CLI、SAM CLI、Docker、Node.js 24+、Python 3.11+ 和目标账号的部署权限。先确认本地测试与 `sam validate --lint --template-file infra/template.yaml` 通过，检查 `aws sts get-caller-identity` 是预期账号。在仓库根目录执行：
 
 ```sh
-sam validate --lint --template-file infra/template.yaml
 sam build --template-file infra/template.yaml
 sam deploy --guided --stack-name cvbuilder-sydney-test --region ap-southeast-2 --capabilities CAPABILITY_IAM
 ```
 
-现有堆栈的 `BillingEmail` 和 `CognitoDomainPrefix` 参数应沿用原值。SAM 镜像构建包含 `migrations/001_initial_mysql.sql`；新部署输出 `MySQLMigrationFunction`。RDS 创建完成后，在恢复 API 使用前对该函数**调用一次**，由它在私网中连接数据库并执行建表脚本。示例命令：
+沿用现有 `BillingEmail`、`CognitoDomainPrefix`；把新增的 **`RemoveNat` 保持为 `false`**。确认变更集仅新增数据 Lambda、Secrets Manager endpoint 等资源，并修改 API、Worker 和 Migrator；**若 RDS、Cognito、两个 S3 桶或密钥要被替换或删除，取消部署**。此轮 NAT、EIP 和私有子网默认路由必须保留。已有数据库不需要重建或重新执行已应用迁移；仅有新迁移时按迁移版本说明执行。
 
-```sh
-aws lambda invoke --region ap-southeast-2 --function-name <MySQLMigrationFunction 输出值> --cli-binary-format raw-in-base64-out --payload '{}' /tmp/cvbuilder-migration-result.json
-```
+部署后由用户用虚构测试数据验证：登录和两个用户隔离；基础简历、公司职位和版本；面试的题目、草稿、提交及失败恢复；上传 DOCX/DOC/PDF、AI 生成和 DOCX/PDF 导出；刷新和并发编辑；CloudWatch 无密钥、简历正文或面试答案。检查 `DataErrorAlarm`、`DataFailureAlarm`、`ApiErrorAlarm`、`WorkerErrorAlarm` 未触发，私网数据 Lambda 能读密钥并连接 RDS，公网 Worker 能访问 OpenAI。实际渲染并检查导出的 Word 和 PDF：中文字体、换行、分页、重叠、截断和残留占位符均须核对。
 
-检查命令输出没有 `FunctionError`，再检查响应文件显示迁移成功，且后续重复调用安全。不要把响应文件提交到仓库。建表失败时先修复数据库连接、密钥或 SQL，不要让页面写入未建表的库。建表后才运行 `python3 infra/publish_site.py --stack cvbuilder-sydney-test --region ap-southeast-2` 发布静态页面。`/static/cloud-config.js` 只包含公开的 API/Cognito 地址和 ID，不包含密钥或数据库地址。
+第一轮未通过时，保持 `RemoveNat=false`，不要删除 NAT。可将 API/Worker 的代码和模板恢复到已验收的第五阶段版本；保留数据库与两桶数据。确认功能恢复后分析问题。
 
-RDS 生成并管理主账号密钥；Lambda 只得到密钥 ARN，运行时从 Secrets Manager 读取用户名和密码。API 与后台 Lambda 继续按 Cognito 用户 ID 隔离记录。库使用自动备份保留 1 天；删除或替换数据库时 CloudFormation 创建快照，快照会产生后续费用。此测试部署使用数据库主账号，正式运营前应改为最小权限的应用账号。
+## 第二轮：删除 NAT
 
-## 验收
+**只有用户确认第一轮所有关键流程通过后**，再次运行 `sam deploy --guided`，保留其他参数原值并将 `RemoveNat` 设为 `true`。仔细核对变更集：只应删除 `NatGateway`、`NatElasticIp` 和 `PrivateDefaultRoute`，不应替换或删除 RDS、Cognito、S3 或 Secrets Manager endpoint。部署后重新验证登录、数据读写、AI 生成、面试、上传与导出，并在后续账单中确认 NAT Gateway 小时和公网 IPv4 费用停止增长；账单有刷新延迟。
 
-1. 建表函数执行成功，重复执行不会产生错误；API 与后台 Lambda 均能通过 VPC 私网访问 RDS，后台仍能调用 OpenAI、访问临时 S3 和读取密钥。
-2. 用两个明确标为虚构的账号验证登录、基础简历、公司/职位、版本及面试数据互相隔离。并发创建 V1 和编辑版本时编号不重复；刷新和 Lambda 实例替换后数据仍在。
-3. 验证文件上传、提取和导出后台任务的成功与失败路径；临时 S3 对象仍按两天生命周期删除，未完成的分段上传按一天清理。
-4. 三份规范化模板的 DOCX/PDF 用虚构中文内容实际渲染，检查字体、换行、分页、重叠、截断和残留占位符。检查 CloudWatch 日志没有简历正文、面试回答或密钥。
-5. 查看 RDS、NAT、公网 IPv4 和原服务实际费用，确认 US$100 提醒状态；OpenAI API 费用单独核对。
+第二轮若出现出网故障，将 `RemoveNat` 改回 `false` 并重新部署。CloudFormation 会创建**新的** NAT Gateway 和公网 IPv4，恢复可能需要数分钟；不要依赖原公网 IP 不变。排障时检查新路由、Secrets Manager endpoint 的私有 DNS 与安全组、DataFunction 的 IAM Invoke 和 RDS 私网连通性。不要在控制台手动删除堆栈管理的 NAT。
 
-## 删除测试环境
+## 测试环境清理
 
-先确认测试数据、快照和静态文件是否仍需保留；清空静态及临时 S3 桶后删除堆栈。`MySQLDatabase` 的 `DeletionPolicy: Snapshot` 会保留最终快照，`OpenAISecret` 继续 `Retain`；两者需要随后单独核对和清理，以停止相关费用。还应检查 ECR 镜像、日志组、NAT 公网 IPv4、CloudFront、Cognito 和预算等账单项。
+未来若要删除整个测试环境，先确认数据库、快照、临时文件和静态站点是否需要保留。堆栈删除会给 RDS 创建最终快照，OpenAISecret 继续 Retain；两者需随后单独核对和清理。还需核对 ECR 镜像、日志、endpoint 和预算，避免留下持续费用。

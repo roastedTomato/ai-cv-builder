@@ -18,9 +18,11 @@ try:
 except ImportError:  # Local unit tests can run before the cloud extra is installed.
     Mangum = None
 
-from .mysql_storage import MySQLStore as CloudStore
+from .remote_mysql_storage import RemoteMySQLStore
 from .templates import PUBLIC_TEMPLATES, TEMPLATE_IDS
 from .web import validate, validate_required_base_fields, validate_editor_payload
+
+CloudStore = RemoteMySQLStore
 
 
 app = FastAPI(title="简历生成平台云端 API", docs_url=None, redoc_url=None, openapi_url=None)
@@ -76,8 +78,8 @@ def user_id(request: Request) -> str:
     return str(subject)
 
 
-def cloud_store(uid: str = Depends(user_id)) -> CloudStore:
-    return CloudStore(uid)
+def cloud_store(uid: str = Depends(user_id)) -> RemoteMySQLStore:
+    return RemoteMySQLStore(uid)
 
 
 def _task(store: CloudStore, kind: str, task_input: dict[str, Any]) -> dict[str, Any]:

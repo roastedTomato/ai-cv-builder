@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -19,16 +20,20 @@ class PublishSiteTests(unittest.TestCase):
         template = (ROOT / "infra" / "template.yaml").read_text(encoding="utf-8")
         self.assertRegex(template, r"AllowMethods:\s*\[[^\]]*PATCH[^\]]*\]")
 
-    def test_private_mysql_and_worker_permissions(self):
-        """Fictional test: database, migrator and worker share scoped VPC access."""
+    def test_private_data_function_and_public_callers(self):
+        """Fictional test: only data and migrator Lambdas enter the private VPC."""
         template = (ROOT / "infra" / "template.yaml").read_text(encoding="utf-8")
         api = template.split("  ApiFunction:\n", 1)[1].split("  WorkerFunction:\n", 1)[0]
-        worker = template.split("  WorkerFunction:\n", 1)[1].split("  MigratorFunction:\n", 1)[0]
+        worker = template.split("  WorkerFunction:\n", 1)[1].split("  DataFunction:\n", 1)[0]
+        data = template.split("  DataFunction:\n", 1)[1].split("  MigratorFunction:\n", 1)[0]
         migrator = template.split("  MigratorFunction:\n", 1)[1].split("  ApiLogGroup:\n", 1)[0]
         database = template.split("  MySQLDatabase:\n", 1)[1].split("  TemporaryFiles:\n", 1)[0]
         files = template.split("  TemporaryFiles:\n", 1)[1].split("  OpenAISecret:\n", 1)[0]
         self.assertIn("LambdaInvokePolicy:", api)
-        self.assertIn("AWSLambdaVPCAccessExecutionRole", api)
+        self.assertIn("FunctionName: !Ref DataFunction", api)
+        self.assertIn("CV_DATA_FUNCTION: !Ref DataFunction", api)
+        self.assertNotIn("VpcConfig:", api)
+        self.assertNotIn("AWSLambdaVPCAccessExecutionRole", api)
         self.assertIn("CV_MYSQL_SECRET_ARN", template)
         self.assertIn("PrivateSubnetA", template)
         self.assertIn("PrivateSubnetB", template)
@@ -39,13 +44,47 @@ class PublishSiteTests(unittest.TestCase):
         self.assertNotIn("RecordsTable:", template)
         self.assertNotIn("DynamoDBCrudPolicy:", template)
         self.assertIn("S3CrudPolicy:", api)
-        for permission in ("AWSLambdaVPCAccessExecutionRole", "S3CrudPolicy:", "secretsmanager:GetSecretValue"):
+        for permission in ("S3CrudPolicy:", "secretsmanager:GetSecretValue", "FunctionName: !Ref DataFunction"):
             self.assertIn(permission, worker)
+        self.assertIn("CV_DATA_FUNCTION: !Ref DataFunction", worker)
+        self.assertNotIn("VpcConfig:", worker)
+        self.assertNotIn("AWSLambdaVPCAccessExecutionRole", worker)
+        self.assertIn("cvbuilder.cloud_data.handler", data)
+        self.assertIn("VpcConfig:", data)
+        self.assertIn("AWSLambdaVPCAccessExecutionRole", data)
+        self.assertIn("secretsmanager:GetSecretValue", data)
+        self.assertIn("Action: s3:PutObject", data)
+        self.assertIn("internal-results/*", data)
+        self.assertNotIn("Events:", data)
         self.assertIn("cvbuilder.mysql_migrate.handler", migrator)
+        self.assertIn("VpcConfig:", migrator)
         self.assertIn("secretsmanager:GetSecretValue", migrator)
         self.assertIn("Timeout: 900", worker)
         self.assertIn("ExpirationInDays: 2", files)
         self.assertIn("DaysAfterInitiation: 1", files)
+
+    def test_nat_cutover_is_opt_in_and_secret_endpoint_private(self):
+        template = (ROOT / "infra" / "template.yaml").read_text(encoding="utf-8")
+        self.assertRegex(template, r"RemoveNat:\s*\n\s*Type: String\s*\n\s*Default: 'false'")
+        self.assertIn("KeepNat: !Equals [!Ref RemoveNat, 'false']", template)
+        for resource in ("NatElasticIp", "NatGateway", "PrivateDefaultRoute"):
+            block = re.search(rf"(?ms)^  {resource}:\n(.*?)(?=^  [A-Z][A-Za-z]+:\n|\Z)", template).group(1)
+            self.assertIn("Condition: KeepNat", block)
+        endpoint = re.search(r"(?ms)^  SecretsEndpoint:\n(.*?)(?=^  [A-Z][A-Za-z]+:\n|\Z)", template).group(1)
+        self.assertIn("VpcEndpointType: Interface", endpoint)
+        self.assertIn("PrivateDnsEnabled: true", endpoint)
+        self.assertIn("PrivateSubnetA", endpoint)
+        self.assertIn("PrivateSubnetB", endpoint)
+        self.assertIn("com.amazonaws.${AWS::Region}.secretsmanager", endpoint)
+        self.assertIn("S3GatewayEndpoint:", template)
+        self.assertIn("PubliclyAccessible: false", template)
+
+    def test_private_data_failures_raise_an_alarm(self):
+        template = (ROOT / "infra" / "template.yaml").read_text(encoding="utf-8")
+        self.assertIn("DataFailureFilter:", template)
+        self.assertIn("FilterPattern: '\"MySQL operation failed\"'", template)
+        self.assertIn("MetricName: DataFailures", template)
+        self.assertIn("DataFailureAlarm:", template)
 
     def test_container_copies_only_runtime_inputs(self):
         dockerfile = (ROOT / "Dockerfile.cloud").read_text(encoding="utf-8")
@@ -56,8 +95,8 @@ class PublishSiteTests(unittest.TestCase):
             self.assertIn(needed, dockerfile)
 
     def test_cost_envelope_is_computed_from_rows(self):
-        self.assertEqual(str(sum(cost_estimate.FIXED_USD.values())), "67.730")
-        self.assertEqual(tuple(map(str, cost_estimate.totals())), ("69.640", "76.130"))
+        self.assertEqual(tuple(map(str, cost_estimate.totals(remove_nat=False))), ("88.670", "95.710"))
+        self.assertEqual(tuple(map(str, cost_estimate.totals(remove_nat=True))), ("41.950", "48.990"))
 
     def test_publishes_public_config_without_secret_or_local_data(self):
         outputs = [

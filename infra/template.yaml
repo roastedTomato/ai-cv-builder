@@ -1,6 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Fictional-account resume builder test environment in Sydney
+Description: Fictional-account resume builder in Sydney; API and worker use a private MySQL data Lambda, with optional NAT removal after cutover
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 
 Parameters:
   BillingEmail:
@@ -10,6 +13,14 @@ Parameters:
     Type: String
     AllowedPattern: '^[a-z0-9][a-z0-9-]{5,62}$'
     Description: Unique Cognito managed-login prefix in ap-southeast-2
+  RemoveNat:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+    Description: Set true only after the no-NAT cloud acceptance succeeds
+
+Conditions:
+  KeepNat: !Equals [!Ref RemoveNat, 'false']
 
 Globals:
   Function:
@@ -23,9 +34,6 @@ Globals:
         CV_MYSQL_SECRET_ARN: !GetAtt MySQLDatabase.MasterUserSecret.SecretArn
         CV_FILES_BUCKET: !Ref TemporaryFiles
         CV_OPENAI_SECRET_ARN: !Ref OpenAISecret
-    VpcConfig:
-      SecurityGroupIds: [!Ref LambdaSecurityGroup]
-      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
 
 Resources:
   AppVpc:
@@ -87,12 +95,22 @@ Resources:
 
   NatElasticIp:
     Type: AWS::EC2::EIP
+    Condition: KeepNat
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Preserve the existing outbound IP until the no-NAT cloud acceptance passes
+        must: Remove only with NatGateway and PrivateDefaultRoute after user acceptance
     DependsOn: InternetGatewayAttachment
     Properties:
       Domain: vpc
 
   NatGateway:
     Type: AWS::EC2::NatGateway
+    Condition: KeepNat
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keep the old managed outbound path during the first deployment
+        must: Remove only after the new private data path is verified in the cloud
     DependsOn: PublicDefaultRoute
     Properties:
       AllocationId: !GetAtt NatElasticIp.AllocationId
@@ -105,6 +123,11 @@ Resources:
 
   PrivateDefaultRoute:
     Type: AWS::EC2::Route
+    Condition: KeepNat
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Route private IPv4 outbound traffic through NAT during cutover
+        must: Remove together with NatGateway when RemoveNat is true
     Properties:
       RouteTableId: !Ref PrivateRouteTable
       DestinationCidrBlock: 0.0.0.0/0
@@ -129,6 +152,35 @@ Resources:
       ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
       VpcEndpointType: Gateway
       RouteTableIds: [!Ref PrivateRouteTable]
+
+  SecretsEndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Permit only the private data and migrator Lambdas to reach Secrets Manager over HTTPS
+        must: Keep inbound restricted to LambdaSecurityGroup on TCP 443
+    Properties:
+      GroupDescription: HTTPS from private application Lambdas to Secrets Manager endpoint
+      VpcId: !Ref AppVpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourceSecurityGroupId: !Ref LambdaSecurityGroup
+
+  SecretsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keep RDS credential reads private when NAT is removed
+        must: Retain private DNS and both private subnets; only the data and migrator Lambdas need this endpoint
+    Properties:
+      VpcId: !Ref AppVpc
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.secretsmanager'
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      SecurityGroupIds: [!Ref SecretsEndpointSecurityGroup]
 
   LambdaSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -362,20 +414,17 @@ Resources:
       Environment:
         Variables:
           CV_WORKER_FUNCTION: !Ref WorkerFunction
+          CV_DATA_FUNCTION: !Ref DataFunction
           CV_COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
           CV_COGNITO_CLIENT_ID: !Ref UserPoolClient
           CV_CORS_ORIGIN: !Sub 'https://${Distribution.DomainName}'
       Policies:
-        - AWSLambdaVPCAccessExecutionRole
         - S3CrudPolicy:
             BucketName: !Ref TemporaryFiles
         - LambdaInvokePolicy:
             FunctionName: !Ref WorkerFunction
-        - Statement:
-            - Sid: ReadMySQLCredential
-              Effect: Allow
-              Action: secretsmanager:GetSecretValue
-              Resource: !GetAtt MySQLDatabase.MasterUserSecret.SecretArn
+        - LambdaInvokePolicy:
+            FunctionName: !Ref DataFunction
       Events:
         ProtectedApi:
           Type: HttpApi
@@ -409,19 +458,49 @@ Resources:
       Timeout: 900
       EphemeralStorage:
         Size: 1024
+      Environment:
+        Variables:
+          CV_DATA_FUNCTION: !Ref DataFunction
       Policies:
-        - AWSLambdaVPCAccessExecutionRole
         - S3CrudPolicy:
             BucketName: !Ref TemporaryFiles
+        - LambdaInvokePolicy:
+            FunctionName: !Ref DataFunction
+        - Statement:
+            - Sid: ReadOpenAIKey
+              Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref OpenAISecret
+
+  DataFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerContext: ..
+      Dockerfile: Dockerfile.cloud
+      DockerTag: data
+      com.aws.cloudformation.Context:
+        why: Serve the fixed MySQL store operations to the API and worker without exposing RDS publicly
+        must: Keep VPC access and no public events; only API and worker execution roles may invoke it
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: [cvbuilder.cloud_data.handler]
+      MemorySize: 512
+      Timeout: 25
+      VpcConfig:
+        SecurityGroupIds: [!Ref LambdaSecurityGroup]
+        SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      Policies:
+        - AWSLambdaVPCAccessExecutionRole
         - Statement:
             - Sid: ReadMySQLCredential
               Effect: Allow
               Action: secretsmanager:GetSecretValue
               Resource: !GetAtt MySQLDatabase.MasterUserSecret.SecretArn
-            - Sid: ReadOpenAIKey
+            - Sid: WriteOversizedResults
               Effect: Allow
-              Action: secretsmanager:GetSecretValue
-              Resource: !Ref OpenAISecret
+              Action: s3:PutObject
+              Resource: !Sub '${TemporaryFiles.Arn}/internal-results/*'
 
   MigratorFunction:
     Type: AWS::Serverless::Function
@@ -435,6 +514,9 @@ Resources:
         Command: [cvbuilder.mysql_migrate.handler]
       MemorySize: 512
       Timeout: 120
+      VpcConfig:
+        SecurityGroupIds: [!Ref LambdaSecurityGroup]
+        SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
       Policies:
         - AWSLambdaVPCAccessExecutionRole
         - Statement:
@@ -455,6 +537,12 @@ Resources:
       LogGroupName: !Sub '/aws/lambda/${WorkerFunction}'
       RetentionInDays: 14
 
+  DataLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${DataFunction}'
+      RetentionInDays: 14
+
   TaskFailureFilter:
     Type: AWS::Logs::MetricFilter
     Properties:
@@ -463,6 +551,16 @@ Resources:
       MetricTransformations:
         - MetricNamespace: CVBuilder/Test
           MetricName: TaskFailures
+          MetricValue: '1'
+
+  DataFailureFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref DataLogGroup
+      FilterPattern: '"MySQL operation failed"'
+      MetricTransformations:
+        - MetricNamespace: CVBuilder/Test
+          MetricName: DataFailures
           MetricValue: '1'
 
   AlarmTopic:
@@ -515,6 +613,37 @@ Resources:
       Dimensions:
         - Name: FunctionName
           Value: !Ref WorkerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  DataErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Private data Lambda errors in the test environment
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DataFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  DataFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Private data Lambda returned a sanitized MySQL failure
+      Namespace: CVBuilder/Test
+      MetricName: DataFailures
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
