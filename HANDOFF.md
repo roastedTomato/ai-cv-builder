@@ -1,23 +1,25 @@
-# 第六阶段交接：移除悉尼测试站点 NAT Gateway
+# 项目交接
 
-## 最终结果
+## 当前运行状态
 
-- `cvbuilder-sydney-test` 的 API 和后台 Worker Lambda 已移出 VPC，通过 IAM 授权的同步调用访问私网 Data Lambda；Data Lambda 继续连接私有 RDS MySQL，并通过 Secrets Manager interface endpoint 读取数据库凭据。现有业务表、数据、Cognito、CloudFront 和 S3 保留。
-- 第一轮部署保留 NAT，用户确认新架构的网页关键流程通过。第二轮 CloudFormation 变更集只删除 `NatGateway`、`NatElasticIp` 和 `PrivateDefaultRoute`；2026-12-04（新西兰时间）更新完成，堆栈为 `UPDATE_COMPLETE`、`RemoveNat=true`，原 NAT 状态为 `deleted`，原弹性公网 IP 已释放。用户确认删除后的网页复验通过。
-- 阶段代码已推送至 GitHub 分支 `codex/stage6-remove-nat`，提交 `a900ff6`。部署配置包含 `RemoveNat=true` 和 Data Lambda 镜像仓库，避免后续部署意外恢复 NAT。
+- 悉尼 AWS 测试站已下线。CloudFormation 栈 `cvbuilder-sydney-test` 于 2026-12-06（新西兰时间）完成删除，测试用 RDS 实例也已删除。最终 RDS 快照于 2026-12-17 永久删除，AWS 复查返回 `DBSnapshotNotFound`。
+- 日常使用本机常规 MySQL 的持久数据库 `cvbuilder`。数据由 MySQL 保存在 `/usr/local/mysql/data/`，项目使用专用账号 `cvbuilder_app`。旧临时验收库确认无业务数据后已删除。
+- AI 功能继续使用 OpenAI API，千问接入暂缓。
+- 已在 `main` 上用正式脚本重新启动，核对首页、前端资源、简历和职位接口均返回 HTTP 200，并确认连接的是持久库 `cvbuilder`。
 
-## 测试与验收结果
+## 启动本地工作台
 
-- 本地完整后端测试运行 187 项，其中 14 项因环境条件跳过，其余通过；前端 20 项测试、生产构建、`sam validate --lint` 和 `git diff --check` 通过。虚构测试库的 MySQL 集成测试 11 项通过。
-- 云端只读检查：私网 Data Lambda 与 API 到数据库的调用均返回 200，站点返回 200，未登录 API 返回 401，数据 Lambda 告警为 `OK`。用户分别确认保留 NAT 和删除 NAT 后的网页手动验收通过。
-- 最后一次 Cost Explorer 查询显示 `APS2-NatGateway-Hours` 在 12 月 1、2、3 日分别为 24、24、11 小时，12 月 4 日为 0 小时；全部仍标记为估算数据，且删除当天的用量尚未补齐。用户知悉账单延迟并同意先关闭阶段；正式账单更新后仍需核对 NAT 小时用量不再增长。
+打开已配置好私有 `.env` 的 `main` 工作区，在仓库根目录运行：
 
-## 已知限制
+```sh
+bash scripts/run_local.sh
+```
 
-- 账单可能补记删除前的小时用量；累计费用上升不代表 NAT 重新运行。继续在 Cost Explorer 按 `EC2 - Other` 和 `APS2-NatGateway-Hours` 核对最终用量。Secrets Manager endpoint、RDS、Lambda、S3、日志及 OpenAI API 仍会计费。
-- 当前云端镜像构建自当时的工作区，其中另有未提交的千问试验代码；该试验默认未启用，且未包含在阶段六 GitHub 提交中。若要从 GitHub 精确复现当前镜像，需先单独处理该工作区差异。
-- 预算提醒截图显示收件人 `0/1 email verified`；未验证前可能收不到通知。预算只提醒，不会自动停用资源。
+然后打开 [本地工作台](http://127.0.0.1:8000)。脚本会加载本地连接配置、执行待应用的数据库迁移并启动网页。首次在新检出运行时，按 [README 的本地网页说明](README.md#本地网页) 安装依赖、构建前端，并参考 [本地 MySQL 配置](docs/mysql-local-setup.md) 准备 `.env`。日常启动使用项目专用账号，无需 MySQL 管理员密码。
 
-## 下一阶段起点
+## AWS 降费阶段记录
 
-- 在账单数据刷新后核对 NAT 小时用量，并处理预算通知邮箱验证。千问接入草案仍待单独确认，不属于本阶段交付。
+- 原悉尼测试站的 API 和后台 Worker Lambda 移出 VPC，通过 IAM 授权的同步调用访问私网 Data Lambda。Data Lambda 连接私有 RDS，并通过 Secrets Manager interface endpoint 读取凭据。
+- 保留 NAT 的第一轮部署通过网页验收。第二轮于 2026-12-04（新西兰时间）删除 `NatGateway`、`NatElasticIp` 和 `PrivateDefaultRoute`，随后通过网页复验。阶段代码已合并至 `main`，主要提交为 `a900ff6`。
+- 阶段验收运行后端测试 187 项，其中 14 项因环境条件跳过，其余通过。前端 20 项测试、生产构建、`sam validate --lint` 和 `git diff --check` 均通过，虚构测试库的 MySQL 集成测试 11 项通过。
+- AWS 账单可能补记下线前的用量。同账号其他项目的资源和费用与本项目分别核对。
