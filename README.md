@@ -1,6 +1,18 @@
-# AI 简历生成平台：第一阶段验证 CLI
+# AI 简历生成平台
 
-本仓库实现第一阶段的 Python 命令行验证工具：招聘文本结构化、基础简历匹配、岗位简历生成与事实来源校验，以及规范化 Word 模板填充和 PDF 导出。它不包含完整网站、账号、数据库或版本管理。
+本项目包含本地简历工作台，以及用于简历生成、事实来源校验和导出的 Python 命令行工具。
+
+## 本地网页
+
+在本机常规 MySQL 中创建持久数据库和项目专用账号，并按 [本地 MySQL 配置](docs/mysql-local-setup.md) 准备私有的 `.env`。首次使用时，在仓库根目录运行：
+
+```sh
+uv sync
+(cd frontend && npm ci && npm run build)
+bash scripts/run_local.sh
+```
+
+以后启动只需运行 `bash scripts/run_local.sh`，然后打开 [本地工作台](http://127.0.0.1:8000)。
 
 ## 环境
 
@@ -22,7 +34,7 @@ export OPENAI_MODEL="gpt-5.5"  # 可按 API 账户可用模型覆盖
 export SOFFICE_PATH="/Applications/LibreOffice.app/Contents/MacOS/soffice"  # 仅在自动发现失败时配置
 ```
 
-API key 只从环境变量读取，不应写入代码、配置文件或提交记录。API 的计费与 ChatGPT 订阅分开。
+API key 从进程环境读取。本地启动脚本可从未纳入 Git 的私有 `.env` 加载密钥。API 的计费与 ChatGPT 订阅分开。
 
 ## 常用命令
 

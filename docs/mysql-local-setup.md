@@ -19,8 +19,10 @@
 
 本地网页使用固定的本地用户标识；它仅监听回环地址，不提供多用户登录。未来云端入口必须从已验证的登录身份取得用户 ID。
 
-设置连接环境变量后，再从**同一个终端**运行 `.venv/bin/cvbuilder-web`，打开 `http://127.0.0.1:8000`。项目不会自动读取仓库中的 `.env`。若未设置数据库名或账号、MySQL 未启动，页面读取 API 会返回 `database_unavailable` 并提示检查连接配置。
+日常使用时，把连接变量和 `OPENAI_API_KEY` 保存到仓库根目录的私有 `.env`，文件权限设为 `600`。例如，使用常规 MySQL 的 Unix socket 时，数据库名可设为 `cvbuilder`，账号为 `cvbuilder_app`，socket 为 `/tmp/mysql.sock`。从仓库根目录运行 `bash scripts/run_local.sh`，脚本会加载 `.env`、应用待执行的迁移并启动网页。
 
-本机已安装 `/usr/local/mysql` 时，也可运行 `bash scripts/run_local_acceptance.sh` 一键启动独立的验收数据库和网页。该数据库仅监听私有 Unix socket，使用空白虚构测试库；数据保存在 `/private/tmp/cvbuilder-local-acceptance-<UID>`，再次运行会复用。请在自己的终端保持命令运行，验收完按 Ctrl+C 停止。
+直接运行 `.venv/bin/cvbuilder-web` 时，需先在同一个终端设置环境变量，网页进程本身不读取 `.env`。若缺少配置或 MySQL 未启动，页面 API 会返回 `database_unavailable`。
+
+`bash scripts/run_local_acceptance.sh` 仅供虚构数据验收。它启动独立的 MySQL 实例，数据目录位于 `/private/tmp/cvbuilder-local-acceptance-<UID>`，不适合长期保留记录。
 
 清空旧 JSON 后，MySQL 从空库开始。旧文件不会被自动读取或导入。每次调整表结构，应增加编号迁移文件并在虚构测试数据库中先验证。
