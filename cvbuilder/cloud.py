@@ -139,12 +139,19 @@ def add_company(payload: dict[str, Any], store: CloudStore = Depends(cloud_store
     name = payload.get("name")
     if not isinstance(name, str) or not name.strip():
         fail(422, "validation_error", "请填写公司名称。")
-    return store.add_company(name.strip())
+    try:
+        details = {key: payload[key] for key in ("website", "description", "notes") if key in payload}
+        return store.add_company(name.strip(), details) if details else store.add_company(name.strip())
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "validation_error", "message": str(exc)}) from exc
 
 
 @app.patch("/api/companies/{company_id}")
 def rename_company(company_id: str, payload: dict[str, Any], store: CloudStore = Depends(cloud_store)):
     try:
+        details = {key: payload[key] for key in ("website", "description", "notes") if key in payload}
+        if details:
+            return store.rename_company(company_id, payload.get("name"), details)
         return store.rename_company(company_id, payload.get("name"))
     except KeyError:
         fail(404, "not_found", "公司记录不存在。")

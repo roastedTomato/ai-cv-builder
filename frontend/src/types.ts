@@ -32,7 +32,14 @@ export interface Job {
   resume_draft?: Version;
 }
 
-export interface Company { id: string; name: string; jobs: Job[] }
+export interface Company {
+  id: string;
+  name: string;
+  jobs: Job[];
+  website?: string | null;
+  description?: string | null;
+  notes?: string | null;
+}
 export interface Template { id: string; name: string }
 
 export interface BaseItem { id?: string; [field: string]: string | string[] | undefined }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { api, errorMessage, isCloud, json, objectResult, queuedTask, stringField, waitTask } from './api';
 import type { BaseResumeData, Company, InterviewSession, Job, Template, Version, VisualSettings } from './types';
 import { normalizeVersion, sidebarModules } from './types';
@@ -71,7 +71,9 @@ function moveNavigationResize(event: PointerEvent) {
 
 const currentInterview = ref<InterviewSession | null>(null);
 const companyFormOpen = ref(false);
-const companyName = ref('');
+const companyEditId = ref<string | null>(null);
+const savingCompany = ref(false);
+const companyForm = ref({ name: '', website: '', description: '', notes: '' });
 const jobFormOpen = ref(false);
 const jobTitle = ref('');
 const jobText = ref('');
@@ -328,27 +330,39 @@ async function openDraft() {
   appearanceOpen.value = true;
 }
 
-async function createCompany() {
-  await run(async () => {
-    const company = await api<Company>('/api/companies', json('POST', { name: companyName.value.trim() }));
-    await refreshApplications();
-    selectedCompanyId.value = company.id;
-    clearSelection();
-    companyName.value = '';
-    companyFormOpen.value = false;
-  });
+function openCompanyForm(company?: Company) {
+  if (savingCompany.value) return;
+  companyEditId.value = company?.id ?? null;
+  companyForm.value = {
+    name: company?.name ?? '',
+    website: company?.website ?? '',
+    description: company?.description ?? '',
+    notes: company?.notes ?? '',
+  };
+  companyFormOpen.value = true;
+  void nextTick(() => document.getElementById('company-name')?.focus());
 }
 
-async function renameCompany(company: Company) {
-  await run(async () => {
-    const name = prompt('新的公司名称', company.name);
-    if (name === null) return;
-    if (!name.trim()) throw Error('请填写公司名称。');
-    if (!await beforeSwitch()) return;
-    await api(`/api/companies/${encodeURIComponent(company.id)}`, json('PATCH', { name: name.trim() }));
-    await refreshApplications();
-    notify('公司名称已更新。');
-  });
+async function saveCompany() {
+  if (savingCompany.value) return;
+  savingCompany.value = true;
+  try {
+    await run(async () => {
+      const id = companyEditId.value;
+      const endpoint = id ? `/api/companies/${encodeURIComponent(id)}` : '/api/companies';
+      if (!id && !await beforeSwitch()) return;
+      const company = await api<Company>(endpoint, json(id ? 'PATCH' : 'POST', companyForm.value));
+      await refreshApplications();
+      if (!id) {
+        selectedCompanyId.value = company.id;
+        clearSelection();
+      }
+      companyFormOpen.value = false;
+      notify('公司资料已保存。');
+    });
+  } finally {
+    savingCompany.value = false;
+  }
 }
 
 async function deleteCompany(company: Company) {
@@ -356,6 +370,7 @@ async function deleteCompany(company: Company) {
     if (!confirm(`永久删除“${company.name}”及其所有岗位和简历版本？`) || !await beforeSwitch()) return;
     await api(`/api/companies/${encodeURIComponent(company.id)}`, { method: 'DELETE' });
     if (selectedCompanyId.value === company.id) { selectedCompanyId.value = null; clearSelection(); }
+    if (companyEditId.value === company.id) companyFormOpen.value = false;
     await refreshApplications();
     notify('公司及其岗位和版本已删除。');
   });
@@ -593,13 +608,13 @@ async function refreshInterviewView() { await refreshInterviews(); }
   <header class="atelier-header">
     <div class="atelier-title">
       <h1>{{ baseResumePage ? '基础简历' : '简历工作台' }}</h1>
-      <a class="base-resume-link" :href="baseResumePage ? '#workspace' : '#base-resume'">
-        <span>{{ baseResumePage ? '返回工作台' : '基础简历' }}</span>
-        <span class="base-resume-arrow" aria-hidden="true">{{ baseResumePage ? '←' : '↗' }}</span>
-      </a>
+      <a v-if="baseResumePage" class="button secondary page-nav-button" href="#workspace">← 返回工作台</a>
+      <a v-else class="button page-nav-button" href="#base-resume">基础简历 →</a>
     </div>
     <div class="atelier-status">
-      <span class="local">本地工作台</span><button id="auth-logout" type="button" :hidden="!cloud">退出登录</button></div>
+      <span class="local">本地工作台</span>
+      <button id="auth-logout" type="button" :hidden="!cloud">退出登录</button>
+    </div>
   </header>
 
   <BaseResume v-show="baseResumePage" :base="base" :on-base-change="onBaseChange" :api="api" :cloud="cloud"
@@ -607,14 +622,21 @@ async function refreshInterviewView() { await refreshInterviews(); }
 
   <div v-show="!baseResumePage" class="workspace" :style="{ '--navigation-width': navigationWidth + 'px' }" :class="{ 'wide-preview': !showAppearance }">
     <aside id="application-navigation" class="card navigation">
-      <div class="section-heading"><div><p class="panel-kicker">公司 · 职位 · 版本</p><h2>投递图谱</h2></div><button id="add-company" class="secondary small" type="button" @click="companyFormOpen = !companyFormOpen">＋ 公司</button></div>
-      <form v-if="companyFormOpen" id="company-form" class="compact-form" @submit.prevent="createCompany">
-        <input id="company-name" v-model="companyName" placeholder="公司名称" aria-label="公司名称" required />
-        <button type="submit">添加</button>
+      <div class="section-heading"><div><p class="panel-kicker">公司 · 职位 · 版本</p><h2>投递图谱</h2></div><button id="add-company" class="secondary small" type="button" @click="openCompanyForm()" :disabled="savingCompany">＋ 公司</button></div>
+      <form v-if="companyFormOpen" id="company-form" class="compact-form company-details-form" @submit.prevent="saveCompany">
+        <h3>{{ companyEditId ? '公司资料' : '添加公司' }}</h3>
+        <label>公司名称<input id="company-name" v-model.trim="companyForm.name" required maxlength="255" /></label>
+        <label>官网<input v-model.trim="companyForm.website" type="url" placeholder="https://example.com" maxlength="2048" /></label>
+        <label>公司简介<textarea v-model.trim="companyForm.description" rows="3" maxlength="5000" /></label>
+        <label>备注<textarea v-model.trim="companyForm.notes" rows="3" maxlength="5000" /></label>
+        <div class="row tight">
+          <button type="submit" :disabled="savingCompany">保存公司</button>
+          <button class="secondary" type="button" :disabled="savingCompany" @click="companyFormOpen = false">取消</button>
+        </div>
       </form>
       <CompanyTree :companies="companies" :selected-company-id="selectedCompanyId" :selected-job-id="selectedJobId"
         :selected-version-id="selectedVersionId" @select-company="selectCompany" @select-job="selectJob"
-        @rename-company="renameCompany" @delete-company="deleteCompany"
+        @rename-company="openCompanyForm" @delete-company="deleteCompany"
         @edit-job="editJob" @delete-job="deleteJob" @delete-version="deleteVersion" @add-job="jobFormOpen = true" />
       <div v-if="jobFormOpen" id="job-form-wrap"><h3>添加岗位</h3>
         <form id="job-form" class="compact-form" @submit.prevent="createJob">
@@ -718,7 +740,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
 
     <aside v-if="showAppearance" class="card appearance" :inert="savingVersion || undefined">
       <div class="appearance-title section-heading">
-        <div><p class="panel-kicker">模板 · 配色 · 排版</p><h2>风格工坊</h2></div>
+        <h2>风格工坊</h2>
         <button class="secondary small appearance-collapse" type="button" aria-label="收起风格工坊"
           title="收起风格工坊" @click="appearanceOpen = false">
           <span aria-hidden="true"></span><span aria-hidden="true"></span>

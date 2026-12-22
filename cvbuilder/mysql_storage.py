@@ -7,6 +7,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterator
+from urllib.parse import urlsplit
 
 
 _cached_db_secret: tuple[str, dict[str, str]] | None = None
@@ -46,6 +47,29 @@ def _json(value: Any) -> str:
 
 def _decode(value: Any) -> Any:
     return json.loads(value) if isinstance(value, str) else value
+
+
+def _company_details(details: dict[str, Any]) -> dict[str, str]:
+    fields = {}
+    for key, limit in (("website", 2048), ("description", 5000), ("notes", 5000)):
+        if key not in details:
+            continue
+        value = details[key]
+        if not isinstance(value, str) or len(value.strip()) > limit:
+            raise ValueError("公司资料格式无效或内容过长")
+        fields[key] = value.strip()
+    website = fields.get("website")
+    if website:
+        try:
+            url = urlsplit(website)
+            if (url.scheme not in {"http", "https"} or not url.hostname
+                    or url.username is not None or url.password is not None
+                    or any(char.isspace() or ord(char) < 32 for char in website)):
+                raise ValueError
+            _ = url.port
+        except ValueError:
+            raise ValueError("官网请输入有效的 http 或 https 地址") from None
+    return fields
 
 
 class MySQLStore:
@@ -147,8 +171,8 @@ class MySQLStore:
 
     def list_applications(self) -> dict[str, Any]:
         with self._transaction() as cursor:
-            cursor.execute("SELECT id,name FROM companies WHERE user_id=%s ORDER BY created_at,id", (self.user_id,))
-            companies = [{"id": row["id"], "name": row["name"], "jobs": []} for row in cursor.fetchall()]
+            cursor.execute("SELECT id,name,website,description,notes FROM companies WHERE user_id=%s ORDER BY created_at,id", (self.user_id,))
+            companies = [{**row, "jobs": []} for row in cursor.fetchall()]
             cursor.execute(
                 "SELECT id,company_id,title,job_text,revision,version_counter,resume_draft FROM jobs "
                 "WHERE user_id=%s ORDER BY created_at,id", (self.user_id,)
@@ -182,23 +206,31 @@ class MySQLStore:
     def list(self) -> dict[str, Any]:
         return self.list_applications()
 
-    def add_company(self, name: str) -> dict[str, Any]:
-        company = {"id": uuid.uuid4().hex, "name": self._required(name, "公司名称"), "jobs": []}
+    def add_company(self, name: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
+        fields = _company_details(details or {})
+        company = {"id": uuid.uuid4().hex, "name": self._required(name, "公司名称"), "jobs": [], **fields}
         with self._transaction() as cursor:
-            cursor.execute("INSERT INTO companies (user_id,id,name) VALUES (%s,%s,%s)",
-                           (self.user_id, company["id"], company["name"]))
+            cursor.execute(
+                "INSERT INTO companies (user_id,id,name,website,description,notes) VALUES (%s,%s,%s,%s,%s,%s)",
+                (self.user_id, company["id"], company["name"], fields.get("website"),
+                 fields.get("description"), fields.get("notes")),
+            )
         return company
 
-    def rename_company(self, company_id: str, name: str) -> dict[str, Any]:
+    def rename_company(self, company_id: str, name: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
         name = self._required(name, "公司名称")
+        fields = _company_details(details or {})
         with self._transaction() as cursor:
             cursor.execute("SELECT id FROM companies WHERE user_id=%s AND id=%s FOR UPDATE",
                            (self.user_id, company_id))
             if cursor.fetchone() is None:
                 raise KeyError(company_id)
-            cursor.execute("UPDATE companies SET name=%s WHERE user_id=%s AND id=%s",
-                           (name, self.user_id, company_id))
-        return {"id": company_id, "name": name, "jobs": []}
+            cursor.execute(
+                "UPDATE companies SET name=%s,website=COALESCE(%s,website),"
+                "description=COALESCE(%s,description),notes=COALESCE(%s,notes) WHERE user_id=%s AND id=%s",
+                (name, fields.get("website"), fields.get("description"), fields.get("notes"), self.user_id, company_id),
+            )
+        return {"id": company_id, "name": name, "jobs": [], **fields}
 
     def delete_company(self, company_id: str) -> None:
         with self._transaction() as cursor:

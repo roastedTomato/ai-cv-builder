@@ -37,7 +37,7 @@ from starlette.requests import Request
 from . import ai
 from .cli import ROOT, read_json
 from .importers import ImportErrorBase, extract_text
-from .importers.fields import extract_personal, keep_explicit_skills
+from .importers.fields import complete_explicit_experience_fields, extract_personal, keep_explicit_skills
 from .mysql_storage import MySQLResumeStore, MySQLJobStore
 from .templates import DEFAULT_TEMPLATE_ID, PUBLIC_TEMPLATES, TEMPLATE_IDS, convert_to_pdf, fill_template, fill_template_text, fill_template_modular
 
@@ -178,7 +178,8 @@ async def create_company(payload: dict[str, Any]):
     if not isinstance(name, str) or not name.strip():
         raise HTTPException(422, detail={"code": "validation_error", "message": "请填写公司名称。"})
     try:
-        return job_store.add_company(name.strip())
+        details = {key: payload[key] for key in ("website", "description", "notes") if key in payload}
+        return job_store.add_company(name.strip(), details) if details else job_store.add_company(name.strip())
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "validation_error", "message": str(exc)}) from exc
 
@@ -186,6 +187,9 @@ async def create_company(payload: dict[str, Any]):
 @app.patch("/api/companies/{company_id}")
 async def rename_company(company_id: str, payload: dict[str, Any]):
     try:
+        details = {key: payload[key] for key in ("website", "description", "notes") if key in payload}
+        if details:
+            return job_store.rename_company(company_id, payload.get("name"), details)
         return job_store.rename_company(company_id, payload.get("name"))
     except KeyError as exc:
         raise HTTPException(404, detail={"code": "not_found", "message": "公司记录不存在。"}) from exc
@@ -505,6 +509,7 @@ async def import_resume(file: UploadFile = File(...)):
             key: personal[key] or (model_personal.get(key, "") if isinstance(model_personal, dict) else "")
             for key in ("name", "email", "phone", "location")
         }
+        complete_explicit_experience_fields(draft, extracted.text)
         keep_explicit_skills(draft, extracted.text)
         validate(draft, "base-resume.schema.json")
         draft_id = uuid.uuid4().hex

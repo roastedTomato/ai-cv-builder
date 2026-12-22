@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator
 from . import ai, interview_ai
 from .cli import ROOT
 from .importers import ImportErrorBase, extract_text
-from .importers.fields import extract_personal, keep_explicit_skills
+from .importers.fields import complete_explicit_experience_fields, extract_personal, keep_explicit_skills
 from .templates import DEFAULT_TEMPLATE_ID, TEMPLATE_IDS, convert_to_pdf, fill_template_modular
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
@@ -95,6 +95,7 @@ def _import_resume(task_id: str, user_id: str, task_input: dict[str, Any], bucke
         key: personal[key] or (model_personal.get(key, "") if isinstance(model_personal, dict) else "")
         for key in ("name", "email", "phone", "location")
     }
+    complete_explicit_experience_fields(draft, extracted.text)
     keep_explicit_skills(draft, extracted.text)
     schema = json.loads((ROOT / "docs/schemas/base-resume.schema.json").read_text(encoding="utf-8"))
     if list(Draft202012Validator(schema).iter_errors(draft)):

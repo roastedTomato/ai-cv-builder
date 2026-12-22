@@ -1,4 +1,4 @@
-"""Conservative local extraction of contact fields and explicit skills."""
+"""Conservative local extraction of explicit resume fields."""
 from __future__ import annotations
 
 import re
@@ -11,6 +11,51 @@ NZ_MOBILE = re.compile(r"(?<!\d)(?:\+64[ -]?|0)2\d(?:[ -]?\d){7,9}(?!\d)")
 NAME_LABEL = re.compile(r"(?im)^[ \t]*(?:姓名|Name)[ \t]*[:：][ \t]*([^\n|｜,，;；]{2,40})")
 SKILL_HEADING = re.compile(r"^(?:专业技能|技能清单|技能[ /／、]+技术栈|技能|技术栈|Technical Skills|Skills)[ \t]*[:：]?[ \t]*(.*)$", re.I)
 OTHER_HEADING = re.compile(r"^(?:个人信息|教育经历|教育背景|工作经历|工作经验|项目经历|项目经验|证书|自我评价|求职意向|Personal|Education|Experience|Projects|Certificates)[ \t]*(?:[:：].*)?$", re.I)
+
+
+EXPERIENCE_HEADINGS = {
+    "工作经历": "work", "工作经验": "work", "教育经历": "education", "教育背景": "education",
+}
+MONTH = r"\d{4}[./年-]\d{1,2}月?"
+DATE_RANGE = re.compile(rf"{MONTH}\s*[-–—~～至]\s*(?:{MONTH}|至今|今)")
+DEGREE_WITH_SUBJECT = re.compile(r"([\u4e00-\u9fff]{2,24})(学士|硕士|博士)")
+GENERIC_DEGREE_SUBJECTS = {
+    "本科", "研究生", "荣誉", "名誉", "双学位", "文学", "理学", "工学", "农学", "医学",
+    "法学", "哲学", "经济学", "教育学", "历史学", "管理学", "艺术学", "军事学",
+}
+
+
+def complete_explicit_experience_fields(draft: dict[str, Any], text: str) -> None:
+    """Recover missing fields from unambiguous, delimited experience headers."""
+    rows: dict[str, dict[str, list[str]]] = {"work": {}, "education": {}}
+    section = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        heading = line.rstrip("：:").strip()
+        if heading in EXPERIENCE_HEADINGS:
+            section = EXPERIENCE_HEADINGS[heading]
+        elif OTHER_HEADING.fullmatch(line) or SKILL_HEADING.fullmatch(line):
+            section = None
+        elif section:
+            parts = [part.strip() for part in re.split(r"[|｜\t]", line)]
+            if len(parts) == 3 and parts[0] and parts[1] and DATE_RANGE.fullmatch(parts[2]):
+                rows[section].setdefault(parts[0], []).append(parts[1])
+
+    for item in draft.get("work", []):
+        candidates = rows["work"].get(item.get("employer", "").strip(), [])
+        if not item.get("title", "").strip() and len(candidates) == 1:
+            item["title"] = candidates[0]
+
+    for item in draft.get("education", []):
+        candidates = rows["education"].get(item.get("school", "").strip(), [])
+        if len(candidates) != 1 or item.get("major", "").strip():
+            continue
+        combined = candidates[0]
+        degree = item.get("degree", "").strip()
+        match = DEGREE_WITH_SUBJECT.fullmatch(combined)
+        if match and degree in ("", combined, match[2]) and match[1] not in GENERIC_DEGREE_SUBJECTS:
+            if not any(word in match[1] for word in ("荣誉", "名誉", "学位")):
+                item["major"], item["degree"] = match.groups()
 
 
 def extract_personal(text: str) -> dict[str, str]:

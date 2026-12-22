@@ -1,0 +1,4 @@
+ALTER TABLE companies
+    ADD COLUMN website VARCHAR(2048) NULL,
+    ADD COLUMN description TEXT NULL,
+    ADD COLUMN notes TEXT NULL;

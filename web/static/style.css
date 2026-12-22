@@ -1174,32 +1174,23 @@ body {
 }
 .preview-exports { margin: 0; }
 
-.atelier-title .base-resume-link {
-  align-self: flex-end;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  margin-bottom: 4px;
-  padding: 2px 0 2px 12px;
-  border-left: 1px solid var(--atelier-line);
-  color: var(--ink);
-  font: 16px/1.4 "Songti SC", STSong, "Noto Serif CJK SC", serif;
-  text-decoration: none;
+.atelier-header .page-nav-button {
+  flex: none;
   white-space: nowrap;
+  padding: 10px 15px;
 }
-.base-resume-link > span:first-child { position: relative; }
-.base-resume-link > span:first-child::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  bottom: -3px;
-  width: 70%;
-  height: 3px;
-  border-radius: 60% 35% 55% 30%;
-  background: var(--atelier-accent);
-  opacity: 0;
-  transform: rotate(-3deg);
-  transition: opacity .18s ease;
+.atelier-header .atelier-title { align-items: center; }
+.company-tree .company-details-action { width: auto; padding-inline: 5px; white-space: nowrap; }
+.company-details-form label { margin: 0; }
+.company-details-form h3 { margin: 4px 0; }
+#resume-form .work-employer,
+#resume-form .work-title { grid-column: 1 / -1; }
+#resume-form .work-employer input { font-size: 16px; font-weight: 700; }
+#resume-form .work-title { margin-left: 12px; }
+#resume-form .add-optional-field { justify-self: start; }
+.doc-module .skill-lines { margin: 0; padding-left: 1.2em; }
+.doc-module .skill-lines li { margin: 4px 0; line-height: 1.55; }
+@media (max-width: 700px) {
+  .atelier-header .atelier-title { gap: 8px; }
+  .atelier-header .page-nav-button { padding: 8px 10px; }
 }
-.base-resume-link:is(:hover, :focus-visible) > span:first-child::after { opacity: .8; }
-.base-resume-arrow { font: 12px/1 sans-serif; }

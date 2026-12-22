@@ -130,7 +130,6 @@ test('clears a selected fictional version removed by a refreshed application lis
     id: 'fictional-job', title: '虚构岗位', job_text: '虚构招聘要求', versions: [fictionalVersion('fictional-version')],
   }] };
   let applicationReads = 0;
-  vi.stubGlobal('prompt', vi.fn(() => '虚构公司新名称'));
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/resume') return response(null);
     if (url === '/api/templates') return response([]);
@@ -148,7 +147,9 @@ test('clears a selected fictional version removed by a refreshed application lis
   await wrapper.find('.job-select').trigger('click');
   await wrapper.find('.version-bubble').trigger('click');
   expect(wrapper.find('#resume-document').text()).toContain('虚构经历');
-  await wrapper.find('[aria-label="修改虚构公司名称"]').trigger('click');
+  await wrapper.find('[aria-label="虚构公司的公司资料"]').trigger('click');
+  await wrapper.find('#company-name').setValue('虚构公司新名称');
+  await wrapper.find('#company-form').trigger('submit');
   await flushPromises();
   expect(wrapper.find('#resume-document').text()).not.toContain('虚构经历');
   expect(wrapper.find('#export').exists()).toBe(false);

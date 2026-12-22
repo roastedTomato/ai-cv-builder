@@ -29,7 +29,7 @@ const emit = defineEmits<{
         <button class="record-select company-select" type="button"
           :aria-expanded="company.id === selectedCompanyId" :aria-controls="`company-jobs-${company.id}`"
           @click="emit('select-company', company)"><span class="tree-label">{{ company.name }}</span><span class="tree-chevron" aria-hidden="true"></span></button>
-        <button class="tree-action" type="button" title="修改公司名称" :aria-label="`修改${company.name}名称`" @click="emit('rename-company', company)">改</button>
+        <button class="tree-action company-details-action" type="button" title="公司资料" :aria-label="`${company.name}的公司资料`" @click="emit('rename-company', company)">资料</button>
         <button class="tree-action delete-action" type="button" title="删除公司及其职位和版本" :aria-label="`删除${company.name}及其职位和版本`" @click="emit('delete-company', company)">删</button>
       </div>
       <div :id="`company-jobs-${company.id}`" class="company-children" :hidden="company.id !== selectedCompanyId">

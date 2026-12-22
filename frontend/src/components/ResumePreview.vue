@@ -47,6 +47,34 @@ const entries = (key: string): ResumeEntry[] => {
     ? [{ text: item }] : item !== null && typeof item === 'object' && !Array.isArray(item)
       ? [item as ResumeEntry] : []) : [];
 };
+const skillText = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+const skillKey = (value: string) => value.replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')').toLowerCase();
+const skillLines = computed(() => {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const item of entries('skills')) {
+    const title = skillText(item.title) || skillText(item.text);
+    const level = skillText(item.organization);
+    const heading = title && level && skillKey(title) !== skillKey(level) ? `${title}（${level}）` : title || level;
+    const used = new Set([title, level, heading].map(skillKey));
+    const parts = heading ? [heading] : [];
+    for (const bullet of Array.isArray(item.bullets) ? item.bullets : []) {
+      const text = skillText(bullet?.text);
+      const key = skillKey(text);
+      if (key && !used.has(key)) {
+        used.add(key);
+        parts.push(text);
+      }
+    }
+    const line = parts.join('；');
+    const key = skillKey(line);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      lines.push(line);
+    }
+  }
+  return lines;
+});
 const claimText = (item: ResumeEntry) => item.text || '';
 const change = (path: string, event: Event) => props.onField(path, (event.target as HTMLInputElement | HTMLTextAreaElement).value);
 </script>
@@ -65,7 +93,12 @@ const change = (path: string, event: Event) => props.onField(path, (event.target
         <button type="button" title="上移" @click="onMove(key, -1)">↑</button>
         <button type="button" title="下移" @click="onMove(key, 1)">↓</button>
       </span></h2>
-      <template v-if="isClaim(key)">
+      <template v-if="key === 'skills' && !editing">
+        <ul v-if="skillLines.length" class="skill-lines">
+          <li v-for="(line, index) in skillLines" :key="index">{{ line }}</li>
+        </ul>
+      </template>
+      <template v-else-if="isClaim(key)">
         <div v-for="(item, index) in entries(key)" :key="index" class="claim-row">
           <textarea v-if="editing" rows="2" :value="claimText(item)" @input="change(`${key}.${index}.text`, $event)" />
           <p v-else>{{ claimText(item) }}</p>

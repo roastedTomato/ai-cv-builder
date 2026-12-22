@@ -33,6 +33,11 @@ const fields: Record<Section, [string, string][]> = {
   certificates: [['name', '证书'], ['issuer', '颁发机构'], ['date', '日期']],
 };
 const arrayFields = new Set(['education.details', 'work.achievements', 'projects.achievements', 'projects.technologies']);
+const collapsibleFields = new Set([
+  ...arrayFields, 'work.description', 'projects.description', 'skills.level', 'certificates.issuer',
+]);
+const openedFields = ref(new Set<string>());
+const fieldId = (section: Section, item: BaseItem, key: string) => `${section}.${item.id}.${key}`;
 const personalFields: [string, string][] = [['name', '姓名'], ['email', '邮箱'], ['phone', '电话'], ['location', '所在地']];
 
 function blankResume(): BaseResumeData {
@@ -82,6 +87,7 @@ const status = computed(() => draftId.value ? '导入草稿待确认，尚未保
 
 watch(() => props.base, value => {
   if (draftId.value) return;
+  openedFields.value.clear();
   form.value = value ? cloneResume(value) : blankResume();
   editing.value = !hasRequiredFields(value);
 });
@@ -96,6 +102,9 @@ function updatePersonal(key: string, event: Event) {
 
 function updateItem(section: Section, index: number, key: string, event: Event) {
   const raw = inputValue(event);
+  if (collapsibleFields.has(`${section}.${key}`)) {
+    openedFields.value.add(fieldId(section, form.value[section][index], key));
+  }
   form.value = {
     ...form.value,
     [section]: form.value[section].map((item, itemIndex) => itemIndex === index
@@ -167,6 +176,7 @@ async function upload(event: Event) {
       result = importResult(await props.api('/api/import', { method: 'POST', body: data }));
     }
     draftId.value = result.draft_id;
+    openedFields.value.clear();
     form.value = cloneResume(result.draft);
     editing.value = true;
   } catch (error) { props.notify(errorMessage(error), true); }
@@ -234,16 +244,24 @@ async function reset() {
       <div v-for="[section, title] in sections" :key="section" class="full">
         <h3>{{ title }}</h3>
         <div v-for="(item, index) in form[section]" :key="item.id || index" class="item-editor">
-          <div class="item-fields">
-            <label v-for="[key, label] in fields[section]" :key="key"
-              :class="{ 'resume-long-field': key === 'achievements' || key === 'details' || (key === 'description') }">
-              {{ label }}{{ required[section].includes(key) ? ' *' : '' }}
-              <textarea v-if="arrayFields.has(`${section}.${key}`) || (key === 'description')" rows="2" :data-item="section"
-                :data-index="index" :data-field="key" :required="required[section].includes(key)" :readonly="!editing"
-                :value="itemValue(item, section, key)" @input="updateItem(section, index, key, $event)" />
-              <input v-else :data-item="section" :data-index="index" :data-field="key" :required="required[section].includes(key)" :readonly="!editing"
-                :value="itemValue(item, section, key)" @input="updateItem(section, index, key, $event)">
-            </label>
+          <div class="item-fields" :class="{ 'work-fields': section === 'work' }">
+            <template v-for="[key, label] in fields[section]" :key="key">
+              <label v-if="!collapsibleFields.has(`${section}.${key}`) || itemValue(item, section, key).trim() || (editing && openedFields.has(fieldId(section, item, key)))"
+                :class="{
+                  'resume-long-field': arrayFields.has(`${section}.${key}`) || key === 'description',
+                  'work-employer': section === 'work' && key === 'employer',
+                  'work-title': section === 'work' && key === 'title',
+                }">
+                {{ label }}{{ required[section].includes(key) ? ' *' : '' }}
+                <textarea v-if="arrayFields.has(`${section}.${key}`) || key === 'description'" rows="2" :data-item="section"
+                  :data-index="index" :data-field="key" :required="required[section].includes(key)" :readonly="!editing"
+                  :value="itemValue(item, section, key)" @input="updateItem(section, index, key, $event)" />
+                <input v-else :data-item="section" :data-index="index" :data-field="key" :required="required[section].includes(key)" :readonly="!editing"
+                  :value="itemValue(item, section, key)" @input="updateItem(section, index, key, $event)">
+              </label>
+              <button v-else-if="editing" class="secondary small add-optional-field" type="button"
+                @click="openedFields.add(fieldId(section, item, key))">＋ 添加{{ label }}</button>
+            </template>
           </div>
           <button v-if="editing" type="button" class="remove" :data-section="section" :data-index="index"
             @click="removeItem(section, index)">移除</button>

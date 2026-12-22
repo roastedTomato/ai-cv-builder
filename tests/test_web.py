@@ -425,6 +425,54 @@ class WebContractTests(unittest.TestCase):
         save.assert_not_called()
         self.web.drafts.pop(response.json()["draft_id"], None)
 
+    def test_import_recovers_explicit_titles_and_splits_combined_degree(self):
+        from docx import Document
+        from fastapi.testclient import TestClient
+        from tempfile import TemporaryDirectory
+
+        draft = read_json(ROOT / "fixtures/base-resume.sample.json")
+        work = draft["work"][0]
+        draft["work"] = [
+            dict(work, id="work-1", employer="虚构星屿科技", title=""),
+            dict(work, id="work-2", employer="虚构白榆公司", title=""),
+            dict(work, id="work-3", employer="虚构云帆公司", title=""),
+        ]
+        education = draft["education"][0]
+        draft["education"] = [
+            dict(education, id="education-1", school="虚构青岚大学", degree="信息系统学士", major=""),
+            dict(education, id="education-2", school="虚构松山大学", degree="工学学士", major=""),
+        ]
+        doc = Document()
+        for line in (
+            "虚构测试数据",
+            "工作经历",
+            "虚构星屿科技 | 产品经理 | 2022.03–至今",
+            "虚构白榆公司｜产品助理｜2020.07–2022.02",
+            "项目经历",
+            "虚构云帆公司 | 项目负责人 | 2021.03–2021.10",
+            "教育经历",
+            "虚构青岚大学 | 信息系统学士 | 2016.03–2019.12",
+            "虚构松山大学 | 工学学士 | 2012.03–2015.12",
+        ):
+            doc.add_paragraph(line)
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "fictional.docx"
+            doc.save(path)
+            with patch.object(self.web.ai, "structure_resume", return_value=draft), patch.object(self.web.store, "save") as save:
+                response = TestClient(self.web.app, base_url="http://127.0.0.1").post(
+                    "/api/import", files={"file": ("fictional.docx", path.read_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")}
+                )
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.addCleanup(self.web.drafts.pop, result["draft_id"], None)
+        self.assertEqual([item["title"] for item in result["draft"]["work"]], ["产品经理", "产品助理", ""])
+        self.assertEqual(
+            [(item["major"], item["degree"]) for item in result["draft"]["education"]],
+            [("信息系统", "学士"), ("", "工学学士")],
+        )
+        save.assert_not_called()
+
     def test_import_uses_model_contact_when_local_pattern_misses(self):
         from copy import deepcopy
         from docx import Document

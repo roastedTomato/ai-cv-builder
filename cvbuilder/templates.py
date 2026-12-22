@@ -250,6 +250,33 @@ def fill_template_text(template_path: Path, body_text: str, output_path: Path) -
     return output_path
 
 
+def _skill_lines(items: list[Any]) -> str:
+    def key(value: str) -> str:
+        return re.sub(r"\s+", "", value).replace("（", "(").replace("）", ")").lower()
+
+    rendered: dict[str, str] = {}
+    for item in items:
+        if isinstance(item, str):
+            item = {"text": item}
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or item.get("text") or "").strip()
+        level = str(item.get("organization") or "").strip()
+        heading = f"{title}（{level}）" if title and level and key(title) != key(level) else title or level
+        used = {key(part) for part in (title, level, heading)}
+        parts = [heading] if heading else []
+        bullets = item.get("bullets")
+        for bullet in bullets if isinstance(bullets, list) else []:
+            text = str(bullet.get("text") or "").strip() if isinstance(bullet, dict) else ""
+            if text and key(text) not in used:
+                used.add(key(text))
+                parts.append(text)
+        line = "；".join(parts)
+        if line:
+            rendered.setdefault(key(line), line)
+    return "\n".join(rendered.values())
+
+
 def _modular_section_text(key: str, value: Any) -> str:
     if key == "summary":
         if isinstance(value, str):
@@ -258,6 +285,8 @@ def _modular_section_text(key: str, value: Any) -> str:
             return "\n".join(str(item.get("text", "")).strip() if isinstance(item, dict) else str(item).strip() for item in value if item)
     if not isinstance(value, list):
         return str(value).strip() if isinstance(value, str) else ""
+    if key == "skills":
+        return _skill_lines(value)
     rendered = []
     for item in value:
         if isinstance(item, str):
