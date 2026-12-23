@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api, errorMessage, isCloud, json, objectResult, queuedTask, stringField, waitTask } from './api';
 import type { BaseResumeData, Company, InterviewSession, Job, Template, Version, VisualSettings } from './types';
 import { normalizeVersion, sidebarModules } from './types';
@@ -47,9 +47,9 @@ onMounted(() => window.addEventListener('hashchange', updatePage));
 onUnmounted(() => window.removeEventListener('hashchange', updatePage));
 
 const appearanceOpen = ref(false);
-const navigationMin = 180;
-const navigationMax = 340;
-const navigationWidth = ref(200);
+const navigationMin = 260;
+const navigationMax = 380;
+const navigationWidth = ref(300);
 let resizeStartX = 0;
 let resizeStartWidth = 0;
 
@@ -71,10 +71,17 @@ function moveNavigationResize(event: PointerEvent) {
 
 const currentInterview = ref<InterviewSession | null>(null);
 const companyFormOpen = ref(false);
+const companyDialog = ref<HTMLDialogElement | null>(null);
+const companyFormInitial = ref('');
 const companyEditId = ref<string | null>(null);
 const savingCompany = ref(false);
 const companyForm = ref({ name: '', website: '', description: '', notes: '' });
 const jobFormOpen = ref(false);
+const jobFormCompanyId = ref<string | null>(null);
+const savingJob = ref(false);
+const jobUploading = ref(false);
+let jobUploadEpoch = 0;
+const jobEditRevision = ref(0);
 const jobTitle = ref('');
 const jobText = ref('');
 const jobEditing = ref(false);
@@ -95,6 +102,15 @@ const interviewStartVersion = computed(() => storedVersion.value || selectedJob.
   version => version.id === currentInterview.value?.version_id,
 ));
 const showAppearance = computed(() => appearanceOpen.value && currentVersion.value && activeTab.value === 'versions');
+watch(companyFormOpen, async open => {
+  await nextTick();
+  const dialog = companyDialog.value;
+  if (open && dialog && !dialog.open) {
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+  }
+});
+
 const dirty = computed(() => editing.value && draft.value !== null && snapshot(draft.value) !== savedSnapshot.value);
 const hasGenerated = computed(() => Boolean(selectedJob.value?.has_generated || selectedJob.value?.versions?.length));
 const currentMeta = computed(() => selectedJob.value
@@ -251,7 +267,8 @@ async function saveVersion(asNew: boolean): Promise<boolean> {
 }
 
 async function beforeSwitch(): Promise<boolean> {
-  if (savingVersion.value) return false;
+  if (savingVersion.value || savingJob.value) return false;
+  if ((jobFormOpen.value || jobEditing.value) && !closeJobForm()) return false;
   if (!dirty.value) return true;
   const choice = prompt('当前版本有未保存修改。输入“保存”覆盖当前版本，输入“放弃”丢弃，或取消以留在当前版本。', '保存');
   if (choice === '保存') return saveVersion(false);
@@ -327,7 +344,7 @@ async function openDraft() {
   savedSnapshot.value = snapshot(draft.value);
   activeTab.value = 'versions';
   editing.value = true;
-  appearanceOpen.value = true;
+  appearanceOpen.value = false;
 }
 
 function openCompanyForm(company?: Company) {
@@ -339,8 +356,48 @@ function openCompanyForm(company?: Company) {
     description: company?.description ?? '',
     notes: company?.notes ?? '',
   };
+  companyFormInitial.value = JSON.stringify(companyForm.value);
   companyFormOpen.value = true;
-  void nextTick(() => document.getElementById('company-name')?.focus());
+}
+
+function closeAppearance() {
+  appearanceOpen.value = false;
+}
+
+function closeCompanyForm() {
+  if (savingCompany.value) return;
+  if (JSON.stringify(companyForm.value) !== companyFormInitial.value &&
+      !confirm('公司资料尚未保存，确定放弃修改？')) return;
+  companyDialog.value?.close?.();
+  companyFormOpen.value = false;
+}
+
+async function openJobForm() {
+  if (!selectedCompany.value || !await beforeSwitch()) return;
+  jobFormCompanyId.value = selectedCompany.value.id;
+  jobTitle.value = '';
+  jobText.value = '';
+  uploadState.value = '';
+  jobUploadEpoch += 1;
+  jobUploading.value = false;
+  jobFormOpen.value = true;
+  await nextTick();
+  document.getElementById('job-title')?.focus();
+}
+
+function closeJobForm(): boolean {
+  if (savingJob.value) return false;
+  const changed = jobFormOpen.value
+    ? jobTitle.value.trim() || jobText.value.trim()
+    : jobEditing.value && (editJobTitle.value !== selectedJob.value?.title || editJobText.value !== (selectedJob.value?.job_text || ''));
+  if ((changed || jobUploading.value) && !confirm('职位资料尚未保存，确定放弃修改？')) return false;
+  jobUploadEpoch += 1;
+  jobUploading.value = false;
+  jobFormOpen.value = false;
+  jobEditing.value = false;
+  uploadState.value = '';
+  editUploadState.value = '';
+  return true;
 }
 
 async function saveCompany() {
@@ -357,6 +414,7 @@ async function saveCompany() {
         selectedCompanyId.value = company.id;
         clearSelection();
       }
+      companyDialog.value?.close?.();
       companyFormOpen.value = false;
       notify('公司资料已保存。');
     });
@@ -377,16 +435,25 @@ async function deleteCompany(company: Company) {
 }
 
 async function createJob() {
-  if (!selectedCompanyId.value) return;
-  const companyId = selectedCompanyId.value;
-  await run(async () => {
-    const job = await api<Job>(`/api/companies/${encodeURIComponent(companyId)}/jobs`,
-      json('POST', { title: jobTitle.value.trim(), job_text: jobText.value.trim() }));
-    const next = await refreshApplications();
-    jobTitle.value = ''; jobText.value = ''; jobFormOpen.value = false; uploadState.value = '';
-    const parent = next.find(item => item.id === companyId);
-    if (parent) await selectJob(parent, job);
-  });
+  if (!jobFormCompanyId.value || savingJob.value || jobUploading.value) return;
+  const companyId = jobFormCompanyId.value;
+  savingJob.value = true;
+  let created: { company: Company; job: Job } | undefined;
+  try {
+    await run(async () => {
+      const job = await api<Job>(`/api/companies/${encodeURIComponent(companyId)}/jobs`,
+        json('POST', { title: jobTitle.value.trim(), job_text: jobText.value.trim() }));
+      jobFormOpen.value = false;
+      jobTitle.value = ''; jobText.value = ''; uploadState.value = '';
+      const next = await refreshApplications();
+      const company = next.find(item => item.id === companyId);
+      if (company) created = { company, job };
+      notify('职位已保存。');
+    });
+  } finally {
+    savingJob.value = false;
+  }
+  if (created) await selectJob(created.company, created.job);
 }
 
 async function extractJobFile(file: File | undefined, setText: (text: string) => void, setState: (text: string) => void) {
@@ -409,34 +476,57 @@ async function extractJobFile(file: File | undefined, setText: (text: string) =>
   } catch (error) { setState(errorMessage(error)); notify(errorMessage(error), true); }
 }
 
-function uploadJob(event: Event, editingJob = false) {
+async function uploadJob(event: Event, editingJob = false) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
-  if (editingJob) void extractJobFile(file, text => { editJobText.value = text; }, text => { editUploadState.value = text; });
-  else void extractJobFile(file, text => { jobText.value = text; }, text => { uploadState.value = text; });
+  if (!file || savingJob.value) return;
   input.value = '';
+  const upload = ++jobUploadEpoch;
+  jobUploading.value = true;
+  try {
+    await extractJobFile(file, text => {
+      if (upload !== jobUploadEpoch) return;
+      if (editingJob) editJobText.value = text;
+      else jobText.value = text;
+    }, text => {
+      if (upload !== jobUploadEpoch) return;
+      if (editingJob) editUploadState.value = text;
+      else uploadState.value = text;
+    });
+  } finally {
+    if (upload === jobUploadEpoch) jobUploading.value = false;
+  }
 }
 
 async function editJob(company: Company, job: Job) {
   if (!await beforeSwitch()) return;
-  selectedCompanyId.value = company.id; selectedJobId.value = job.id;
-  selectionEpoch += 1;
-  selectedVersionId.value = null; draft.value = null; editing.value = false;
-  invalidateInterview();
-  sessionStorage.setItem('cv-selected-job', job.id);
-  jobDetailsOpen.value = true;
-  jobEditing.value = true; editJobTitle.value = job.title; editJobText.value = job.job_text || '';
+  if (selectedJobId.value !== job.id) await selectJob(company, job);
+  selectedCompanyId.value = company.id;
+  selectedJobId.value = job.id;
+  jobEditRevision.value = Number(job.revision || 0);
+  editJobTitle.value = job.title;
+  editJobText.value = job.job_text || '';
+  editUploadState.value = '';
+  jobEditing.value = true;
+  await nextTick();
+  document.getElementById('job-edit-title')?.focus();
 }
 
 async function saveJob() {
-  if (!selectedJob.value) return;
-  await run(async () => {
-    await api(`/api/jobs/${encodeURIComponent(selectedJob.value!.id)}`,
-      json('PATCH', { title: editJobTitle.value.trim(), job_text: editJobText.value.trim(), expected_revision: Number(selectedJob.value!.revision || 0) }));
-    await refreshApplications();
-    jobEditing.value = false; editUploadState.value = '';
-    notify('职位和招聘要求已保存；已有版本保持原快照。');
-  });
+  if (!selectedJob.value || savingJob.value || jobUploading.value) return;
+  const jobId = selectedJob.value.id;
+  savingJob.value = true;
+  try {
+    await run(async () => {
+      await api(`/api/jobs/${encodeURIComponent(jobId)}`,
+        json('PATCH', { title: editJobTitle.value.trim(), job_text: editJobText.value.trim(), expected_revision: jobEditRevision.value }));
+      jobEditing.value = false; editUploadState.value = '';
+      await refreshApplications();
+      notify('职位和招聘要求已保存；已有版本保持原快照。');
+    });
+  } finally {
+    savingJob.value = false;
+  }
 }
 
 async function deleteJob(job: Job) {
@@ -485,7 +575,8 @@ async function createVersion() {
 }
 
 function updateVisual(key: keyof VisualSettings, value: string) {
-  if (!currentVersion.value) return;
+  if (!currentVersion.value || savingVersion.value) return;
+  saveFeedback.value = null;
   const next = { ...visual.value, [key]: value };
   visual.value = next;
   draft.value = { ...normalizeVersion(draft.value || currentVersion.value), visual_settings: next };
@@ -605,14 +696,13 @@ async function refreshInterviewView() { await refreshInterviews(); }
 </script>
 
 <template>
-  <header class="atelier-header">
+  <header class="atelier-header" :class="{ 'base-page': baseResumePage }" :style="{ '--navigation-width': navigationWidth + 'px' }">
     <div class="atelier-title">
       <h1>{{ baseResumePage ? '基础简历' : '简历工作台' }}</h1>
       <a v-if="baseResumePage" class="button secondary page-nav-button" href="#workspace">← 返回工作台</a>
       <a v-else class="button page-nav-button" href="#base-resume">基础简历 →</a>
     </div>
     <div class="atelier-status">
-      <span class="local">本地工作台</span>
       <button id="auth-logout" type="button" :hidden="!cloud">退出登录</button>
     </div>
   </header>
@@ -620,36 +710,15 @@ async function refreshInterviewView() { await refreshInterviews(); }
   <BaseResume v-show="baseResumePage" :base="base" :on-base-change="onBaseChange" :api="api" :cloud="cloud"
     :wait-task="waitTask" :notify="notify" :before-reset="beforeSwitch" :on-reset="async () => resetWorkspace()" />
 
-  <div v-show="!baseResumePage" class="workspace" :style="{ '--navigation-width': navigationWidth + 'px' }" :class="{ 'wide-preview': !showAppearance }">
-    <aside id="application-navigation" class="card navigation">
-      <div class="section-heading"><div><p class="panel-kicker">公司 · 职位 · 版本</p><h2>投递图谱</h2></div><button id="add-company" class="secondary small" type="button" @click="openCompanyForm()" :disabled="savingCompany">＋ 公司</button></div>
-      <form v-if="companyFormOpen" id="company-form" class="compact-form company-details-form" @submit.prevent="saveCompany">
-        <h3>{{ companyEditId ? '公司资料' : '添加公司' }}</h3>
-        <label>公司名称<input id="company-name" v-model.trim="companyForm.name" required maxlength="255" /></label>
-        <label>官网<input v-model.trim="companyForm.website" type="url" placeholder="https://example.com" maxlength="2048" /></label>
-        <label>公司简介<textarea v-model.trim="companyForm.description" rows="3" maxlength="5000" /></label>
-        <label>备注<textarea v-model.trim="companyForm.notes" rows="3" maxlength="5000" /></label>
-        <div class="row tight">
-          <button type="submit" :disabled="savingCompany">保存公司</button>
-          <button class="secondary" type="button" :disabled="savingCompany" @click="companyFormOpen = false">取消</button>
-        </div>
-      </form>
+  <div v-show="!baseResumePage" class="workspace wide-preview" :style="{ '--navigation-width': navigationWidth + 'px' }">
+    <aside id="application-navigation" class="card navigation" :inert="savingJob || undefined">
+      <div class="section-heading"><h2>公司与职位</h2><button id="add-company" class="secondary small" type="button" @click="openCompanyForm()" :disabled="savingCompany">＋ 公司</button></div>
       <CompanyTree :companies="companies" :selected-company-id="selectedCompanyId" :selected-job-id="selectedJobId"
         :selected-version-id="selectedVersionId" @select-company="selectCompany" @select-job="selectJob"
         @rename-company="openCompanyForm" @delete-company="deleteCompany"
-        @edit-job="editJob" @delete-job="deleteJob" @delete-version="deleteVersion" @add-job="jobFormOpen = true" />
-      <div v-if="jobFormOpen" id="job-form-wrap"><h3>添加岗位</h3>
-        <form id="job-form" class="compact-form" @submit.prevent="createJob">
-          <input id="job-title" v-model="jobTitle" placeholder="职位名称" aria-label="职位名称" required />
-          <textarea id="job-text" v-model="jobText" rows="12" placeholder="粘贴招聘要求" aria-label="招聘要求" required />
-          <label class="button secondary">上传 DOCX / DOC / PDF<input id="job-upload" type="file" accept=".docx,.doc,.pdf" @change="uploadJob($event)" /></label>
-          <p id="job-upload-state" class="hint" role="status">{{ uploadState }}</p>
-          <button type="submit">检查后保存岗位</button>
-          <button id="cancel-job" class="secondary" type="button" @click="jobFormOpen = false; jobTitle = ''; jobText = ''; uploadState = ''">取消</button>
-        </form>
-      </div>
+        @edit-job="editJob" @delete-job="deleteJob" @delete-version="deleteVersion" @add-job="openJobForm" />
       <div class="navigation-resize" role="separator" tabindex="0" aria-orientation="vertical"
-        aria-label="调整投递图谱宽度" aria-controls="application-navigation"
+        aria-label="调整公司与职位栏宽度" aria-controls="application-navigation"
         :aria-valuemin="navigationMin" :aria-valuemax="navigationMax" :aria-valuenow="navigationWidth"
         @pointerdown="startNavigationResize" @pointermove="moveNavigationResize"
         @keydown.left.prevent="setNavigationWidth(navigationWidth - 10)"
@@ -659,6 +728,39 @@ async function refreshInterviewView() { await refreshInterviews(); }
     </aside>
 
     <section class="resume-column">
+      <section v-if="jobFormOpen" id="job-form-wrap" class="job-entry-form">
+        <h2>添加职位</h2>
+        <p class="entry-company">{{ companies.find(company => company.id === jobFormCompanyId)?.name }}</p>
+        <form id="job-form" class="compact-form" @submit.prevent="createJob">
+          <label>职位名称<input id="job-title" v-model="jobTitle" placeholder="例如：数据分析师" required /></label>
+          <label>招聘要求<textarea id="job-text" v-model="jobText" rows="14" placeholder="粘贴职位职责、任职要求等招聘原文" required /></label>
+          <label class="button secondary">上传 DOCX / DOC / PDF<input id="job-upload" type="file" :disabled="jobUploading || savingJob" accept=".docx,.doc,.pdf" @change="uploadJob($event)" /></label>
+          <p id="job-upload-state" class="hint" role="status">{{ uploadState }}</p>
+          <div class="form-actions"><button type="submit" :disabled="savingJob || jobUploading">保存职位</button>
+          <button id="cancel-job" class="secondary" type="button" @click="closeJobForm" :disabled="savingJob">取消</button></div>
+        </form>
+      </section>
+
+      <section v-else-if="jobEditing && selectedJob" class="job-entry-form">
+        <h2>修改职位</h2>
+        <p class="entry-company">{{ selectedCompany?.name }}</p>
+          <form id="job-edit-form" @submit.prevent="saveJob">
+            <label>职位名称<input id="job-edit-title" v-model="editJobTitle" required /></label>
+            <label>招聘要求<textarea id="job-edit-text" v-model="editJobText" rows="14" required /></label>
+            <label class="button secondary">上传 DOCX / DOC / PDF<input id="job-edit-upload" type="file" :disabled="jobUploading || savingJob" accept=".docx,.doc,.pdf" @change="uploadJob($event, true)" /></label>
+            <p id="job-edit-upload-state" class="hint" role="status">{{ editUploadState }}</p>
+            <div class="form-actions"><button type="submit" :disabled="savingJob || jobUploading">保存修改</button>
+              <button id="cancel-job-edit" class="secondary" type="button" @click="closeJobForm" :disabled="savingJob">取消</button></div>
+          </form>
+      </section>
+      <section v-else-if="!selectedJob" class="workspace-empty">
+        <h2>{{ selectedCompany ? selectedCompany.name : companies.length ? '选择公司或职位' : '从一家公司开始' }}</h2>
+        <p>{{ selectedCompany ? '选择左侧职位，或添加一个新职位。' : companies.length ? '从左侧继续已有记录，或添加新的目标公司。' : '添加目标公司，再保存职位和招聘要求。' }}</p>
+        <button v-if="selectedCompany" type="button" @click="openJobForm">添加职位</button>
+        <button v-else type="button" @click="openCompanyForm()">添加公司</button>
+      </section>
+      <template v-else>
+
       <div class="section-heading"><div class="current-heading">
         <h2 id="current-title">{{ selectedJob ? `${selectedCompany?.name || ''} · ${selectedJob.title}` : '选择一个岗位' }}</h2>
         <p id="current-meta" class="hint" :class="{ 'current-version-label': currentVersion }">{{ currentMeta }}</p>
@@ -666,9 +768,11 @@ async function refreshInterviewView() { await refreshInterviews(); }
           role="status">{{ saveFeedback.text }}</p>
       </div><div class="row tight">
         <button v-if="!hasGenerated" id="create-version" type="button" :disabled="!selectedJob || editing || !!busy" @click="createVersion">确认生成简历</button>
-        <button v-if="currentVersion && !editing" id="edit-version" class="secondary" type="button" @click="draft = normalizeVersion(currentVersion); editing = true; appearanceOpen = true; saveFeedback = null">编辑</button>
+        <button v-if="currentVersion && !editing" id="edit-version" class="secondary" type="button" @click="draft = normalizeVersion(currentVersion); editing = true; appearanceOpen = false; saveFeedback = null">编辑简历</button>
         <button v-if="selectedJob?.resume_draft && activeTab === 'versions' && !editing" id="open-resume-draft"
           class="secondary" type="button" @click="openDraft">打开已有草稿</button>
+        <button v-if="currentVersion && activeTab === 'versions'" id="open-appearance" class="secondary" type="button"
+          :disabled="savingVersion" @click="appearanceOpen = true">排版设置</button>
         <template v-if="editing"><button id="save-current-version" type="button" :disabled="savingVersion" @click="saveVersion(false)">保存</button>
           <button id="save-version" class="secondary" type="button" :disabled="savingVersion" @click="saveVersion(true)">另存为新版本</button>
           <button id="cancel-version" class="secondary" type="button" :disabled="savingVersion" @click="cancelVersion">取消</button></template>
@@ -677,19 +781,12 @@ async function refreshInterviewView() { await refreshInterviews(); }
         id="job-details" class="job-details" @toggle="jobDetailsOpen = ($event.currentTarget as HTMLDetailsElement).open">
         <summary><span>目标职位与招聘要求</span><span aria-hidden="true">⌄</span></summary>
         <div class="job-details-content">
-          <div v-if="!jobEditing" class="section-heading">
+          <div class="section-heading">
             <button id="edit-job" class="secondary small" type="button"
-              @click="editJobTitle = selectedJob.title; editJobText = selectedJob.job_text || ''; jobEditing = true">修改职位</button>
+              @click="editJob(selectedCompany!, selectedJob)">修改职位</button>
           </div>
-          <p v-if="!jobEditing" id="job-requirements" class="requirements-text">{{ selectedJob.job_text || '' }}</p>
-          <form v-else id="job-edit-form" @submit.prevent="saveJob">
-            <label>职位名称<input id="job-edit-title" v-model="editJobTitle" required /></label>
-            <label>招聘要求<textarea id="job-edit-text" v-model="editJobText" rows="14" required /></label>
-            <label class="button secondary">上传 DOCX / DOC / PDF<input id="job-edit-upload" type="file" accept=".docx,.doc,.pdf" @change="uploadJob($event, true)" /></label>
-            <p id="job-edit-upload-state" class="hint" role="status">{{ editUploadState }}</p>
-            <div class="row"><button type="submit">检查后保存修改</button>
-              <button id="cancel-job-edit" class="secondary" type="button" @click="jobEditing = false; editUploadState = ''">取消</button></div>
-          </form>
+          <p id="job-requirements" class="requirements-text">{{ selectedJob.job_text || '' }}</p>
+
         </div>
       </details>
 
@@ -699,13 +796,17 @@ async function refreshInterviewView() { await refreshInterviews(); }
           @click="activeTab = 'interview'; run(refreshInterviewView)">模拟面试</button>
       </div>
       <section v-if="activeTab === 'versions'" id="versions-panel" role="tabpanel">
-        <p class="notice">AI 生成内容未经事实核验。请核对简历内容后再导出。</p>
+        <p v-if="currentVersion" class="notice">AI 生成内容未经事实核验。请核对简历内容后再导出。</p>
         <div v-if="busy === 'generate' || busy === 'export'" id="generation-progress" class="progress-status" role="status" aria-live="polite">
           <span>{{ busy === 'generate' ? '正在根据基础简历和岗位要求生成简历模块…' : '正在导出文件…' }}</span>
           <progress aria-label="正在处理岗位简历" />
         </div>
-        <ResumePreview :job="selectedJob" :version="currentVersion" :editing="editing" :visual="visual" :inert="savingVersion || undefined"
+        <ResumePreview v-if="currentVersion" :job="selectedJob" :version="currentVersion" :editing="editing" :visual="visual" :inert="savingVersion || undefined"
           :on-field="updateField" :on-move="moveModule" />
+        <div v-else class="workspace-empty version-empty">
+          <h3>{{ hasGenerated ? '选择一个简历版本' : '招聘要求已保存' }}</h3>
+          <p>{{ hasGenerated ? '从左侧版本列表选择简历。' : '点击上方“确认生成简历”，创建此职位的第一份简历。' }}</p>
+        </div>
         <details v-if="currentVersion" :key="currentVersion.id" id="version-requirements" class="job-details">
           <summary><span>V{{ currentVersion.number }} 使用的招聘要求</span><span aria-hidden="true">⌄</span></summary>
           <div class="job-details-content">
@@ -736,19 +837,21 @@ async function refreshInterviewView() { await refreshInterviews(); }
             :wait-task="waitTask" :notify="notify" :on-refresh="refreshInterviewView" />
         </section>
       </template>
+      </template>
     </section>
 
-    <aside v-if="showAppearance" class="card appearance" :inert="savingVersion || undefined">
+    <aside v-if="showAppearance" class="card appearance appearance-panel"
+      aria-labelledby="appearance-heading" @keydown.esc.stop="closeAppearance">
       <div class="appearance-title section-heading">
-        <h2>风格工坊</h2>
-        <button class="secondary small appearance-collapse" type="button" aria-label="收起风格工坊"
-          title="收起风格工坊" @click="appearanceOpen = false">
-          <span aria-hidden="true"></span><span aria-hidden="true"></span>
+        <h2 id="appearance-heading">排版设置</h2>
+        <button class="secondary small appearance-collapse" type="button" aria-label="关闭排版设置"
+          title="关闭排版设置" @click="closeAppearance">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 5l8 8M13 5l-8 8" /></svg>
         </button>
       </div>
       <section class="appearance-section"><h3>简历模板</h3><div id="template-cards" class="template-cards" role="group" aria-label="简历模板">
         <button v-for="item in templates" :key="item.id" class="template-card" :class="{ selected: visual.template_id === item.id }"
-          type="button" :aria-pressed="visual.template_id === item.id" :disabled="!currentVersion" @click="updateVisual('template_id', item.id)">
+          type="button" :aria-pressed="visual.template_id === item.id" :disabled="!currentVersion || savingVersion" @click="updateVisual('template_id', item.id)">
           <span class="template-miniature" :class="item.id" aria-hidden="true"><i></i><i></i><i></i></span>
           <span>{{ item.name }}</span>
         </button>
@@ -757,13 +860,35 @@ async function refreshInterviewView() { await refreshInterviews(); }
         <button v-for="(item, index) in colors" :key="item.value" type="button" class="color-swatch"
           :class="{ selected: visual.color?.toLowerCase() === item.value.toLowerCase() }"
           :style="{ '--swatch-position': `${index * 20}%` }" :aria-label="item.name" :aria-pressed="visual.color?.toLowerCase() === item.value.toLowerCase()"
-          :title="item.name" :disabled="!currentVersion || visual.template_id === 'template-04'" @click="updateVisual('color', item.value)"><span class="color-swatch-dot" aria-hidden="true" /><span class="color-swatch-name">{{ item.name }}</span></button>
+          :title="item.name" :disabled="!currentVersion || savingVersion || visual.template_id === 'template-04'" @click="updateVisual('color', item.value)"><span class="color-swatch-dot" aria-hidden="true" /><span class="color-swatch-name">{{ item.name }}</span></button>
       </div></section>
       <section class="appearance-section"><h3>排版细节</h3><div id="width-options" class="width-options" role="group" aria-label="页面宽度">
         <button v-for="item in widths" :key="item.value" type="button" :class="{ selected: visual.page_width === item.value }"
-          :aria-pressed="visual.page_width === item.value" :title="item.width" :aria-label="`${item.name}（${item.width}）`" :disabled="!currentVersion" @click="updateVisual('page_width', item.value)">{{ item.name }}</button>
+          :aria-pressed="visual.page_width === item.value" :title="item.width" :aria-label="`${item.name}（${item.width}）`" :disabled="!currentVersion || savingVersion" @click="updateVisual('page_width', item.value)">{{ item.name }}</button>
       </div></section>
+      <footer class="appearance-save-actions">
+        <p v-if="saveFeedback" class="hint" :class="{ error: saveFeedback.error }" role="status">{{ saveFeedback.text }}</p>
+        <p v-else class="hint">{{ dirty ? '排版修改尚未保存。' : `当前版本 V${currentVersion?.number}` }}</p>
+        <button type="button" :disabled="savingVersion || !dirty || !storedVersion" @click="saveVersion(false)">
+          {{ savingVersion ? '正在保存…' : '保存' }}
+        </button>
+        <button class="secondary" type="button" :disabled="savingVersion || !currentVersion" @click="saveVersion(true)">另存为新版本</button>
+      </footer>
     </aside>
   </div>
+  <dialog v-if="companyFormOpen" ref="companyDialog" class="company-dialog" aria-labelledby="company-dialog-title"
+    @cancel.prevent="closeCompanyForm" @close="companyFormOpen = false">
+      <form v-if="companyFormOpen" id="company-form" class="compact-form company-details-form" @submit.prevent="saveCompany">
+        <h2 id="company-dialog-title">{{ companyEditId ? '公司资料' : '添加公司' }}</h2>
+        <label>公司名称<input id="company-name" v-model.trim="companyForm.name" required maxlength="255" /></label>
+        <label>官网<input v-model.trim="companyForm.website" type="url" placeholder="https://example.com" maxlength="2048" /></label>
+        <label>公司简介<textarea v-model.trim="companyForm.description" rows="3" maxlength="5000" /></label>
+        <label>备注<textarea v-model.trim="companyForm.notes" rows="3" maxlength="5000" /></label>
+        <div class="row tight">
+          <button type="submit" :disabled="savingCompany">保存公司</button>
+          <button class="secondary" type="button" :disabled="savingCompany" @click="closeCompanyForm">取消</button>
+        </div>
+      </form>
+  </dialog>
   <div id="status" role="status" :class="{ show: !!notice, error: notice?.error }">{{ notice?.text || '' }}</div>
 </template>

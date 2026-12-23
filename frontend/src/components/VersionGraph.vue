@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import type { Job, Version } from '../types';
 import { versionDate } from '../types';
+import RecordActions from './RecordActions.vue';
 
 interface Branch { version: Version; children: Branch[]; missingParent: boolean }
 const props = defineProps<{ job: Job; selectedId: string | null; branches?: Branch[] }>();
@@ -33,11 +34,13 @@ const tree = computed(() => {
           <button class="version-bubble job-version-bubble" :class="{ selected: branch.version.id === selectedId }" type="button"
             :aria-label="`选择 V${branch.version.number}`" :aria-pressed="branch.version.id === selectedId"
             @click="emit('select', branch.version)">V{{ branch.version.number }}</button>
-          <span class="version-graph-caption">{{ versionDate(branch.version) }}
+          <span class="version-graph-caption" :title="versionDate(branch.version)">{{ versionDate(branch.version).split(' ')[0] }}
             <span v-if="branch.missingParent">来源 V{{ branch.version.source_version_number || '?' }} 已删除</span>
           </span>
-          <button class="version-graph-delete" type="button" :aria-label="`删除 V${branch.version.number}`"
-            @click="emit('delete', job, branch.version)">×</button>
+          <RecordActions :label="`V${branch.version.number} 的更多操作`">
+            <button class="delete-action" type="button" :aria-label="`删除 V${branch.version.number}`"
+              @click="emit('delete', job, branch.version)">删除版本</button>
+          </RecordActions>
         </div>
         <VersionGraph v-if="branch.children.length" :job="job" :selected-id="selectedId" :branches="branch.children"
           @select="emit('select', $event)" @delete="(item, version) => emit('delete', item, version)" />

@@ -28,14 +28,15 @@ test('loads the Vue workspace and selects company, job and resume version', asyn
   })));
   const wrapper = mount(App);
   await flushPromises();
-  expect(wrapper.text()).toContain('AI 生成内容未经事实核验');
+  expect(wrapper.find('#resume-document').exists()).toBe(false);
+  expect(wrapper.find('.workspace-empty').text()).toContain('选择公司或职位');
   const resize = wrapper.get('[role="separator"]');
-  expect(resize.attributes('aria-valuenow')).toBe('200');
+  expect(resize.attributes('aria-valuenow')).toBe('300');
   await resize.trigger('keydown', { key: 'ArrowRight' });
-  expect(wrapper.get('.workspace').attributes('style')).toContain('--navigation-width: 210px');
+  expect(wrapper.get('.workspace').attributes('style')).toContain('--navigation-width: 310px');
   await resize.trigger('keydown', { key: 'End' });
   await resize.trigger('keydown', { key: 'ArrowRight' });
-  expect(resize.attributes('aria-valuenow')).toBe('340');
+  expect(resize.attributes('aria-valuenow')).toBe('380');
   await wrapper.find('.company-select').trigger('click');
   await wrapper.find('.job-select').trigger('click');
   await flushPromises();
@@ -151,7 +152,7 @@ test('clears a selected fictional version removed by a refreshed application lis
   await wrapper.find('#company-name').setValue('虚构公司新名称');
   await wrapper.find('#company-form').trigger('submit');
   await flushPromises();
-  expect(wrapper.find('#resume-document').text()).not.toContain('虚构经历');
+  expect(wrapper.find('#resume-document').exists()).toBe(false);
   expect(wrapper.find('#export').exists()).toBe(false);
   expect(wrapper.find('#export-pdf').exists()).toBe(false);
   wrapper.unmount();
@@ -184,7 +185,7 @@ test('does not select a generated fictional version after switching jobs', async
   resolveGeneration(response(fictionalVersion('fictional-version-a')));
   await flushPromises();
   expect(wrapper.find('#current-title').text()).toContain('虚构岗位 b');
-  expect(wrapper.find('#resume-document').text()).not.toContain('虚构经历');
+  expect(wrapper.find('#resume-document').exists()).toBe(false);
   expect(wrapper.find('#export').exists()).toBe(false);
   expect(wrapper.find('#export-pdf').exists()).toBe(false);
   wrapper.unmount();

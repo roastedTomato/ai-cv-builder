@@ -24,7 +24,8 @@ test('company contains its jobs and compact version switches in the sidebar', as
   expect(branches[0].findAll('.job-version-bubble')).toHaveLength(2);
   expect(branches[0].find('.job-version-bubble.selected').text()).toBe('V1');
   const job = companies[0].jobs[0];
-  expect(branches[0].text()).toContain(versionDate(job.versions[1]));
+  expect(branches[0].text()).toContain(versionDate(job.versions[1]).split(' ')[0]);
+  expect(branches[0].findAll('.version-graph-caption')[1].attributes('title')).toBe(versionDate(job.versions[1]));
   await branches[0].get('[aria-label="删除 V2"]').trigger('click');
   expect(wrapper.emitted('delete-version')).toEqual([[job, job.versions[1]]]);
   expect(wrapper.emitted('select-job')).toBeUndefined();

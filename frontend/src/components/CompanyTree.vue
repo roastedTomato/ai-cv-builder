@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Company, Job, Version } from '../types';
 import VersionGraph from './VersionGraph.vue';
+import RecordActions from './RecordActions.vue';
 
 defineProps<{
   companies: Company[];
@@ -29,8 +30,10 @@ const emit = defineEmits<{
         <button class="record-select company-select" type="button"
           :aria-expanded="company.id === selectedCompanyId" :aria-controls="`company-jobs-${company.id}`"
           @click="emit('select-company', company)"><span class="tree-label">{{ company.name }}</span><span class="tree-chevron" aria-hidden="true"></span></button>
-        <button class="tree-action company-details-action" type="button" title="公司资料" :aria-label="`${company.name}的公司资料`" @click="emit('rename-company', company)">资料</button>
-        <button class="tree-action delete-action" type="button" title="删除公司及其职位和版本" :aria-label="`删除${company.name}及其职位和版本`" @click="emit('delete-company', company)">删</button>
+        <RecordActions :label="`${company.name}的更多操作`">
+          <button type="button" :aria-label="`${company.name}的公司资料`" @click="emit('rename-company', company)">公司资料</button>
+          <button class="delete-action" type="button" :aria-label="`删除${company.name}及其职位和版本`" @click="emit('delete-company', company)">删除公司</button>
+        </RecordActions>
       </div>
       <div :id="`company-jobs-${company.id}`" class="company-children" :hidden="company.id !== selectedCompanyId">
         <p v-if="!company.jobs?.length" class="hint">还没有职位。</p>
@@ -39,8 +42,10 @@ const emit = defineEmits<{
             <button class="record-select job-select" type="button" :aria-pressed="job.id === selectedJobId" @click="emit('select-job', company, job)">
               <span class="tree-label">{{ job.title }}</span><span class="tree-chevron" aria-hidden="true"></span>
             </button>
-            <button class="tree-action" type="button" title="修改职位" :aria-label="`修改${job.title}`" @click="emit('edit-job', company, job)">改</button>
-            <button class="tree-action delete-action" type="button" title="删除职位及其版本" :aria-label="`删除${job.title}及其版本`" @click="emit('delete-job', job)">删</button>
+            <RecordActions :label="`${job.title}的更多操作`">
+              <button type="button" :aria-label="`修改${job.title}`" @click="emit('edit-job', company, job)">修改职位</button>
+              <button class="delete-action" type="button" :aria-label="`删除${job.title}及其版本`" @click="emit('delete-job', job)">删除职位</button>
+            </RecordActions>
           </div>
           <VersionGraph v-if="job.versions?.length" :job="job" :selected-id="selectedVersionId"
             @select="emit('select-job', company, job, $event)"
