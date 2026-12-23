@@ -47,7 +47,7 @@ const previewVisual = computed(() => ({ ...previewVersion.value?.visual_settings
 <template>
   <div class="interview-page">
     <header class="interview-page-header">
-      <button class="secondary" type="button" @click="emit('back')">← 返回简历工作台</button>
+      <button class="button-text" type="button" @click="emit('back')">← 返回简历工作台</button>
       <h1>模拟面试</h1>
       <button v-if="job || session" class="secondary" type="button" :aria-expanded="contextOpen"
         aria-controls="interview-reference-panel" @click="contextOpen = !contextOpen">

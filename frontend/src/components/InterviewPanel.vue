@@ -100,7 +100,7 @@ async function run(action: 'answer' | 'all' | 'next' | 'end', turnId?: string) {
         <div class="interview-toolbar">
           <strong v-if="showContext !== false">{{ session.job_title || '目标职位' }} · V{{ session.version_number }}{{ session.version_deleted ? '（关联版本已删除）' : '' }} · {{ turns.length }} 题{{ session.status === 'ended' ? ' · 已结束' : '' }}</strong>
           <strong v-else>{{ turns.length }} 道题{{ session.status === 'ended' ? ' · 已结束' : '' }}</strong>
-          <button v-if="session.status !== 'ended'" id="end-interview" class="secondary" type="button" :disabled="busy" @click="run('end')">结束本次面试</button>
+          <button v-if="session.status !== 'ended'" id="end-interview" class="button-text" type="button" :disabled="busy" @click="run('end')">结束本次面试</button>
         </div>
         <article v-for="(turn, index) in turns" :key="turn.id" class="interview-turn">
           <h3>第 {{ index + 1 }} 题 · {{ turn.category || '面试问题' }}</h3>
@@ -113,7 +113,7 @@ async function run(action: 'answer' | 'all' | 'next' | 'end', turnId?: string) {
               :disabled="busy || !!turn.answered_at || session.status === 'ended' || processing.has(session.status)"
               @input="changed(turn.id)" @blur="saveDrafts().catch(() => {})" />
           </label>
-          <button v-if="!turn.feedback && session.status !== 'ended'" type="button" :disabled="busy || !answers[turn.id]?.trim() || processing.has(session.status)"
+          <button v-if="!turn.feedback && session.status !== 'ended'" class="secondary" type="button" :disabled="busy || !answers[turn.id]?.trim() || processing.has(session.status)"
             @click="run('answer', turn.id)">{{ turn.answered_at ? '重试评价' : '提交本题评价' }}</button>
           <div v-if="turn.feedback" class="interview-feedback">
             <strong>评价</strong><p>{{ turn.feedback.evaluation || '' }}</p>

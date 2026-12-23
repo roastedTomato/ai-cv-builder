@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import { objectResult, queuedTask, stringField } from '../api';
 import type { ApiClient } from '../api';
+import RecordActions from './RecordActions.vue';
 import type { BaseItem, BaseResumeData } from '../types';
 
 type Section = 'education' | 'work' | 'projects' | 'skills' | 'certificates';
@@ -229,9 +230,11 @@ async function reset() {
       </label>
       <button v-if="editing && !draftId" id="save" type="button" @click="save">保存基础简历</button>
       <button v-if="!editing && base" id="edit" type="button" @click="editing = true">编辑基础简历</button>
-      <button id="delete" class="danger" type="button" @click="deleteBase">删除基础简历</button>
-      <button id="reset" class="danger secondary" type="button" @click="reset">重置全部数据</button>
       <span id="resume-state" class="hint" role="status">{{ status }}</span>
+      <RecordActions label="基础简历更多操作">
+        <button v-if="base || draftId" id="delete" class="delete-action" type="button" @click="deleteBase">删除基础简历</button>
+        <button id="reset" class="delete-action" type="button" @click="reset">重置全部数据</button>
+      </RecordActions>
     </div>
     <div v-if="uploading" id="base-progress" class="progress-status" role="status" aria-live="polite">
       <span>正在上传文件、提取文字并整理基础简历…</span><progress aria-label="正在解析基础简历" />

@@ -32,7 +32,7 @@ header > div:last-child { position: absolute; right: 0; top: 12px; display: flex
 h2, h3 { color: #373250; }
 h2 { font-family: "Songti SC", "STSong", "Noto Serif CJK SC", serif; font-size: 19px; font-weight: 600; letter-spacing: .035em; }
 button, .button { background: var(--violet); border-radius: 9px; padding: 10px 15px; transition: background .18s, box-shadow .18s, transform .18s; }
-button:hover:not(:disabled), .button:hover { background: var(--violet-dark); box-shadow: 0 5px 14px rgba(100, 89, 155, .17); }
+button:hover:not(:disabled), .button:hover { background: #34394f; box-shadow: none; }
 button:active:not(:disabled) { transform: translateY(1px); }
 button:focus-visible, .button:focus-within, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
 button:disabled { opacity: .5; }
@@ -442,7 +442,7 @@ summary:focus-visible { outline: 2px solid var(--atelier-accent); outline-offset
 .resume-column > .section-heading .current-heading h2 {
   min-width: 0;
   margin: 0;
-  font-size: 18px;
+  font-size: 21px;
   overflow-wrap: anywhere;
 }
 .current-heading .hint { margin: 0; }
@@ -824,7 +824,7 @@ body::before {
   min-height: calc(2lh + 14px);
 }
 .base-card #edit,
-.base-card #save { background: #466c65; color: #fff; }
+.base-card #save { background: var(--ink); color: #fff; }
 
 /* The template picker intentionally returns to the earlier crisp preview-card treatment. */
 .template-cards { gap: 10px; margin-top: 19px; }
@@ -1198,7 +1198,7 @@ body::before {
   position: relative;
 }
 .atelier-header .atelier-title {
-  grid-column: 2;
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
@@ -1504,3 +1504,158 @@ body::before {
 }
 .interview-ready h2 { font-size: 23px; margin: 0; }
 .interview-ready p { margin: 0; line-height: 1.7; color: #625f77; }
+
+/* Action hierarchy shared by the workspaces and forms. */
+.resume-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 860px;
+  margin: 0 auto 18px;
+}
+.resume-toolbar > button,
+.record-actions.text-actions > summary,
+.form-actions > button,
+.atelier-header .page-nav-button,
+.base-card > .row > button,
+.base-card > .row > .button,
+.appearance-save-actions > button,
+.interview-page button,
+.company-details-form > .row > button,
+#confirm {
+  min-height: 40px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  box-shadow: none;
+}
+.resume-toolbar > button:hover:not(:disabled),
+.form-actions > button:hover:not(:disabled),
+.atelier-header .page-nav-button:hover,
+.base-card > .row > button:hover:not(:disabled),
+.base-card > .row > .button:hover,
+.appearance-save-actions > button:hover:not(:disabled),
+.interview-page button:hover:not(:disabled) { transform: none; box-shadow: none; }
+button.button-text {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #625f77;
+  box-shadow: none;
+}
+button.button-text:hover:not(:disabled) {
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
+  transform: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.resume-toolbar > .record-actions { margin: 0; }
+.record-actions.text-actions > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: auto;
+  border: 1px solid rgba(79, 72, 100, .25);
+  background: rgba(255, 254, 252, .45);
+  color: var(--ink);
+}
+.record-actions.text-actions > summary:hover { background: #f4f2f7; }
+.record-actions.text-actions > summary[aria-disabled="true"] { opacity: .45; cursor: default; }
+.export-menu .record-action-list { left: 0; right: auto; }
+.base-card #resume-state { margin-left: auto; }
+.base-card > .row > .record-actions { margin: 0; }
+.interview-page .interview-ready #start-interview-here {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+@media (max-width: 600px) {
+  .resume-toolbar { gap: 8px; }
+  .base-card #resume-state { width: 100%; margin-left: 0; order: 3; }
+}
+
+.resume-export-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.resume-export-notice > .record-actions { margin: 0; }
+.resume-export-notice .export-menu .record-action-list { left: auto; right: 0; }
+
+.resume-column > .section-heading .interview-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-shrink: 0;
+  margin-left: auto;
+  min-height: 32px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: #62578b;
+  color: #fff;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  box-shadow: 0 3px 10px rgba(98, 87, 139, .15);
+}
+.resume-column > .section-heading .interview-entry:hover:not(:disabled) {
+  background: #514674;
+  box-shadow: 0 4px 12px rgba(98, 87, 139, .2);
+}
+@media (max-width: 700px) {
+  .resume-column > .section-heading .interview-entry { margin-top: 12px; }
+}
+
+/* Leave room for the open settings panel instead of covering the resume. */
+@media (min-width: 1101px) {
+  main:has(.workspace > .appearance-panel) {
+    padding-right: 384px;
+  }
+}
+@media (max-width: 1100px) {
+  .workspace > .appearance.appearance-panel {
+    position: static;
+    inset: auto;
+    transform: none;
+    grid-column: 1 / -1;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    margin-top: 20px;
+  }
+}
+
+@media (min-width: 1101px) {
+  .workspace.wide-preview {
+    padding-right: clamp(80px, 9vw, 150px);
+  }
+  .workspace.wide-preview:has(> .appearance-panel) {
+    padding-right: 0;
+  }
+}
+
+.resume-column > .section-heading {
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px 12px;
+}
+.resume-column > .section-heading .current-heading { display: contents; }
+.resume-column > .section-heading .current-heading h2 { order: 0; }
+.resume-column > .section-heading .interview-entry {
+  order: 1;
+  margin: 0;
+}
+.resume-column > .section-heading #current-meta { order: 2; }
+.resume-column > .section-heading #resume-save-status { order: 3; }
+
+.resume-column > .section-heading .interview-entry { gap: 6px; }
+.resume-column > .section-heading .interview-entry svg { width: 14px; height: 14px; }

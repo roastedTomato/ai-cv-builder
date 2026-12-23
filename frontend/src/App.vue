@@ -7,6 +7,7 @@ import BaseResume from './components/BaseResume.vue';
 import CompanyTree from './components/CompanyTree.vue';
 import InterviewWorkspace from './components/InterviewWorkspace.vue';
 import ResumePreview from './components/ResumePreview.vue';
+import RecordActions from './components/RecordActions.vue';
 
 const colors = [
   { value: '#2C5263', name: '墨染蓝' }, { value: '#16766d', name: '青碧' },
@@ -659,7 +660,7 @@ function cancelVersion() {
 }
 
 async function exportResume(format: 'docx' | 'pdf') {
-  if (!currentVersion.value || editing.value || !selectedJobId.value) return;
+  if (!currentVersion.value || editing.value || !selectedJobId.value || busy.value) return;
   busy.value = 'export';
   try {
     if (cloud) {
@@ -737,7 +738,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
     <div class="atelier-title">
       <h1>{{ baseResumePage ? '基础简历' : '简历工作台' }}</h1>
       <a v-if="baseResumePage" class="button secondary page-nav-button" href="#workspace">← 返回工作台</a>
-      <a v-else class="button page-nav-button" href="#base-resume">基础简历 →</a>
+      <a v-else class="button secondary page-nav-button" href="#base-resume">基础简历 →</a>
     </div>
     <div class="atelier-status">
       <button id="auth-logout" type="button" :hidden="!cloud">退出登录</button>
@@ -774,7 +775,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
           <label class="button secondary">上传 DOCX / DOC / PDF<input id="job-upload" type="file" :disabled="jobUploading || savingJob" accept=".docx,.doc,.pdf" @change="uploadJob($event)" /></label>
           <p id="job-upload-state" class="hint" role="status">{{ uploadState }}</p>
           <div class="form-actions"><button type="submit" :disabled="savingJob || jobUploading">保存职位</button>
-          <button id="cancel-job" class="secondary" type="button" @click="closeJobForm" :disabled="savingJob">取消</button></div>
+          <button id="cancel-job" class="button-text" type="button" @click="closeJobForm" :disabled="savingJob">取消</button></div>
         </form>
       </section>
 
@@ -787,7 +788,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
             <label class="button secondary">上传 DOCX / DOC / PDF<input id="job-edit-upload" type="file" :disabled="jobUploading || savingJob" accept=".docx,.doc,.pdf" @change="uploadJob($event, true)" /></label>
             <p id="job-edit-upload-state" class="hint" role="status">{{ editUploadState }}</p>
             <div class="form-actions"><button type="submit" :disabled="savingJob || jobUploading">保存修改</button>
-              <button id="cancel-job-edit" class="secondary" type="button" @click="closeJobForm" :disabled="savingJob">取消</button></div>
+              <button id="cancel-job-edit" class="button-text" type="button" @click="closeJobForm" :disabled="savingJob">取消</button></div>
           </form>
       </section>
       <section v-else-if="!selectedJob" class="workspace-empty">
@@ -803,17 +804,12 @@ async function refreshInterviewView() { await refreshInterviews(); }
         <p id="current-meta" class="hint" :class="{ 'current-version-label': currentVersion }">{{ currentMeta }}</p>
         <p v-if="saveFeedback" id="resume-save-status" class="hint" :class="{ error: saveFeedback.error }"
           role="status">{{ saveFeedback.text }}</p>
-      </div><div class="row tight">
-        <button v-if="!hasGenerated" id="create-version" type="button" :disabled="!selectedJob || editing || !!busy" @click="createVersion">确认生成简历</button>
-        <button v-if="currentVersion && !editing" id="edit-version" class="secondary" type="button" @click="draft = normalizeVersion(currentVersion); editing = true; appearanceOpen = false; saveFeedback = null">编辑简历</button>
-        <button v-if="selectedJob?.resume_draft && activeTab === 'versions' && !editing" id="open-resume-draft"
-          class="secondary" type="button" @click="openDraft">打开已有草稿</button>
-        <button v-if="currentVersion && activeTab === 'versions'" id="open-appearance" class="secondary" type="button"
-          :disabled="savingVersion" @click="appearanceOpen = true">排版设置</button>
-        <template v-if="editing"><button id="save-current-version" type="button" :disabled="savingVersion" @click="saveVersion(false)">保存</button>
-          <button id="save-version" class="secondary" type="button" :disabled="savingVersion" @click="saveVersion(true)">另存为新版本</button>
-          <button id="cancel-version" class="secondary" type="button" :disabled="savingVersion" @click="cancelVersion">取消</button></template>
-      </div></div>
+      </div>
+        <button v-if="!editing" id="tab-interview" class="interview-entry" type="button" :disabled="!!busy" @click="enterInterview">
+          <span>模拟面试</span>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg>
+        </button>
+      </div>
       <details v-if="selectedJob && activeTab !== 'interview'" :key="selectedJob.id" :open="jobDetailsOpen"
         id="job-details" class="job-details" @toggle="jobDetailsOpen = ($event.currentTarget as HTMLDetailsElement).open">
         <summary><span>目标职位与招聘要求</span><span aria-hidden="true">⌄</span></summary>
@@ -826,13 +822,30 @@ async function refreshInterviewView() { await refreshInterviews(); }
 
         </div>
       </details>
-
-      <div class="workspace-mode-switch">
-        <span>简历版本</span>
-        <button id="tab-interview" class="secondary" type="button" @click="enterInterview">模拟面试 →</button>
+      <div class="resume-toolbar" role="group" aria-label="简历操作">
+        <template v-if="!editing">
+          <button v-if="!hasGenerated" id="create-version" type="button" :disabled="!selectedJob || !!busy" @click="createVersion">生成简历</button>
+          <button v-if="currentVersion" id="edit-version" type="button" :disabled="!!busy"
+            @click="draft = normalizeVersion(currentVersion); editing = true; appearanceOpen = false; saveFeedback = null">编辑简历</button>
+          <button v-if="selectedJob?.resume_draft" id="open-resume-draft" class="secondary" type="button" :disabled="!!busy" @click="openDraft">继续草稿</button>
+          <button v-if="currentVersion" id="open-appearance" class="secondary" type="button" :disabled="!!busy" @click="appearanceOpen = true">排版设置</button>
+        </template>
+        <template v-else>
+          <button id="save-current-version" type="button" :disabled="savingVersion" @click="saveVersion(false)">保存修改</button>
+          <button id="save-version" class="secondary" type="button" :disabled="savingVersion" @click="saveVersion(true)">另存为新版本</button>
+          <button id="open-appearance" class="secondary" type="button" :disabled="savingVersion" @click="appearanceOpen = true">排版设置</button>
+          <button id="cancel-version" class="button-text" type="button" :disabled="savingVersion" @click="cancelVersion">取消</button>
+        </template>
       </div>
+
       <section v-if="activeTab === 'versions'" id="versions-panel" role="tabpanel">
-        <p v-if="currentVersion" class="notice">AI 生成内容未经事实核验。请核对简历内容后再导出。</p>
+        <div v-if="currentVersion" class="notice resume-export-notice">
+          <span>AI 生成内容未经事实核验。请核对简历内容后再导出。</span>
+          <RecordActions class="export-menu" label="导出简历" text="导出" :disabled="!!busy">
+            <button id="export-pdf" type="button" :disabled="!!busy" @click="exportResume('pdf')">导出 PDF</button>
+            <button id="export" type="button" :disabled="!!busy" @click="exportResume('docx')">导出 Word</button>
+          </RecordActions>
+        </div>
         <div v-if="busy === 'generate' || busy === 'export'" id="generation-progress" class="progress-status" role="status" aria-live="polite">
           <span>{{ busy === 'generate' ? '正在根据基础简历和岗位要求生成简历模块…' : '正在导出文件…' }}</span>
           <progress aria-label="正在处理岗位简历" />
@@ -849,15 +862,6 @@ async function refreshInterviewView() { await refreshInterviews(); }
             <p class="requirements-text">{{ currentVersion.job_text || '此版本没有保存招聘要求。' }}</p>
           </div>
         </details>
-        <div v-if="currentVersion && !editing" class="preview-actions" role="group" aria-label="简历操作">
-          <div class="export-buttons preview-exports" role="group" aria-label="导出简历">
-            <button id="export-pdf" type="button" :disabled="!!busy" @click="exportResume('pdf')">导出 PDF</button>
-            <button id="export" class="secondary" type="button" :disabled="!!busy" @click="exportResume('docx')">导出 Word</button>
-          </div>
-          <button id="start-interview" type="button" :disabled="!!busy" @click="startInterview">
-            <span class="interview-action-icon" aria-hidden="true"></span>用此版本开始面试
-          </button>
-        </div>
       </section>
 
       </template>
@@ -893,7 +897,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
         <p v-if="saveFeedback" class="hint" :class="{ error: saveFeedback.error }" role="status">{{ saveFeedback.text }}</p>
         <p v-else class="hint">{{ dirty ? '排版修改尚未保存。' : `当前版本 V${currentVersion?.number}` }}</p>
         <button type="button" :disabled="savingVersion || !dirty || !storedVersion" @click="saveVersion(false)">
-          {{ savingVersion ? '正在保存…' : '保存' }}
+          {{ savingVersion ? '正在保存…' : '保存修改' }}
         </button>
         <button class="secondary" type="button" :disabled="savingVersion || !currentVersion" @click="saveVersion(true)">另存为新版本</button>
       </footer>
@@ -913,7 +917,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
         <label>备注<textarea v-model.trim="companyForm.notes" rows="3" maxlength="5000" /></label>
         <div class="row tight">
           <button type="submit" :disabled="savingCompany">保存公司</button>
-          <button class="secondary" type="button" :disabled="savingCompany" @click="closeCompanyForm">取消</button>
+          <button class="button-text" type="button" :disabled="savingCompany" @click="closeCompanyForm">取消</button>
         </div>
       </form>
   </dialog>
