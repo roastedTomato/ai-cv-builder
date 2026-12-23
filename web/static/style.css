@@ -1390,3 +1390,117 @@ body::before {
 @media (max-width: 520px) {
   .appearance-panel .template-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Focused interview page with optional reference material. */
+.workspace-mode-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 860px;
+  margin: 18px auto 14px;
+}
+.workspace-mode-switch > span { font-size: 15px; font-weight: 650; color: var(--ink); }
+.interview-page-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  min-height: 76px;
+  margin-bottom: 18px;
+  padding: 0 0 18px;
+  border-bottom: 1px solid var(--atelier-line);
+}
+.interview-page-header > button:first-child { justify-self: start; }
+.interview-page-header > button:last-child { justify-self: end; }
+.interview-page-header h1 { margin: 0; font-size: 30px; white-space: nowrap; }
+.interview-page-summary {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  max-width: 820px;
+  margin: 0 auto 24px;
+  color: #45405d;
+  line-height: 1.6;
+}
+#interview-workspace { max-width: 820px; margin: 0 auto; }
+.interview-start-actions { display: flex; justify-content: center; margin: 0 0 18px; }
+.interview-page #start-interview-here {
+  min-height: 40px;
+  padding: 10px 18px;
+  border: 1px solid rgba(79, 72, 100, .25);
+  border-radius: 8px;
+  background: #fffefd;
+}
+.interview-page .interview-panel {
+  max-width: none;
+  min-height: 360px;
+  margin: 0;
+  padding: 24px 30px;
+  border: 1px solid var(--atelier-line);
+  border-radius: 12px;
+  background: #fffefd;
+  box-shadow: none;
+}
+.interview-page .interview-toolbar { flex-wrap: wrap; margin: 0; padding-bottom: 20px; gap: 12px; }
+.interview-page .interview-turn {
+  padding: 26px 0;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--atelier-line);
+  border-radius: 0;
+  background: transparent;
+}
+.interview-page .interview-turn h3 { font-size: 16px; line-height: 1.5; }
+.interview-page .interview-turn > p { font-size: 16px; line-height: 1.8; }
+.interview-page .interview-answer textarea { min-height: 160px; font-size: 15px; line-height: 1.7; }
+.interview-context-panel {
+  position: fixed;
+  z-index: 8;
+  inset: 100px 0 20px auto;
+  width: min(420px, 100vw);
+  overflow-y: auto;
+  padding: 24px;
+  color: var(--ink);
+  background: #fffefd;
+  border-radius: 12px 0 0 12px;
+  box-shadow: -10px 6px 32px rgba(32, 36, 58, .14);
+}
+.interview-context-panel > .section-heading { align-items: center; margin-bottom: 20px; }
+.interview-context-panel h2 { font-size: 21px; margin: 0; }
+.interview-reference-identity { font-size: 15px; font-weight: 650; line-height: 1.7; margin: 0 0 8px; overflow-wrap: anywhere; }
+.interview-reference-section { margin-top: 20px; border-top: 1px solid var(--atelier-line); padding-top: 16px; }
+.interview-reference-section > summary { cursor: pointer; font-size: 14px; font-weight: 650; }
+.interview-reference-section > .requirements-text { font-size: 13px; line-height: 1.7; margin: 14px 0; }
+.interview-reference-section .resume-document {
+  max-width: 100%;
+  min-height: 0;
+  margin-top: 16px;
+  padding: 20px 16px;
+  box-shadow: none;
+}
+.interview-reference-section .doc-personal h1 { font-size: 21px; }
+.interview-reference-section .doc-personal p { overflow-wrap: anywhere; line-height: 1.6; }
+.interview-reference-section .item-title { flex-wrap: wrap; gap: 4px 10px; }
+.interview-reference-section .resume-item { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .interview-page-header { grid-template-columns: 1fr 1fr; gap: 14px; }
+  .interview-page-header h1 { grid-column: 1 / -1; grid-row: 2; font-size: 27px; }
+  .interview-page-header > button { font-size: 12px; padding: 9px 10px; }
+  .interview-page .interview-panel { padding: 20px 18px; }
+  .interview-context-panel { top: 100px; padding: 20px; }
+}
+
+.interview-ready {
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 48px 24px;
+  border: 1px solid var(--atelier-line);
+  border-radius: 12px;
+  background: #fffefd;
+  text-align: center;
+}
+.interview-ready h2 { font-size: 23px; margin: 0; }
+.interview-ready p { margin: 0; line-height: 1.7; color: #625f77; }

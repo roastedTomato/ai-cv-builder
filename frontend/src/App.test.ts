@@ -2,7 +2,11 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import App from './App.vue';
 
-afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+  window.history.replaceState(null, '', '/');
+});
 
 const response = (body: unknown) => ({
   ok: true, headers: { get: () => 'application/json' }, json: async () => body,
@@ -85,7 +89,8 @@ test('starts an interview from a version selected in the sidebar while viewing t
   await wrapper.find('#start-interview-here').trigger('click');
   await flushPromises();
   expect(fetchMock).toHaveBeenCalledWith('/api/jobs/fictional-job/versions/fictional-v2/interviews', expect.objectContaining({ method: 'POST' }));
-  expect(wrapper.find('#interview-session').text()).toContain('虚构岗位 · V2');
+  expect(wrapper.find('.interview-page-summary').text()).toContain('虚构岗位');
+  expect(wrapper.find('.interview-page-summary').text()).toContain('V2');
   wrapper.unmount();
 });
 
@@ -120,8 +125,8 @@ test('ignores an old interview response after selecting another fictional job', 
   await flushPromises();
   expect(sessionStorage.getItem('cv-selected-interview')).toBe('fictional-session-b');
   await wrapper.find('#tab-interview').trigger('click');
-  expect(wrapper.find('#interview-session').text()).toContain('虚构岗位 b');
-  expect(wrapper.find('#interview-session').text()).not.toContain('虚构岗位 a');
+  expect(wrapper.find('.interview-page-summary').text()).toContain('虚构岗位 b');
+  expect(wrapper.find('.interview-page-summary').text()).not.toContain('虚构岗位 a');
   wrapper.unmount();
 });
 

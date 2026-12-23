@@ -77,6 +77,8 @@ export interface InterviewTurn {
 }
 export interface InterviewSession {
   id: string;
+  company_name?: string;
+  resume_content?: ResumeContent;
   job_title?: string;
   job_text?: string;
   version_id?: string;

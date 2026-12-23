@@ -5,7 +5,7 @@ import type { BaseResumeData, Company, InterviewSession, Job, Template, Version,
 import { normalizeVersion, sidebarModules } from './types';
 import BaseResume from './components/BaseResume.vue';
 import CompanyTree from './components/CompanyTree.vue';
-import InterviewPanel from './components/InterviewPanel.vue';
+import InterviewWorkspace from './components/InterviewWorkspace.vue';
 import ResumePreview from './components/ResumePreview.vue';
 
 const colors = [
@@ -36,11 +36,21 @@ const editing = ref(false);
 const savingVersion = ref(false);
 const saveFeedback = ref<{ text: string; error: boolean } | null>(null);
 const visual = ref<VisualSettings>({ ...visualDefaults });
-const activeTab = ref<'versions' | 'interview'>('versions');
+const activeTab = ref<'versions' | 'interview'>(window.location.hash === '#interview' ? 'interview' : 'versions');
 const baseResumePage = ref(window.location.hash === '#base-resume');
+const interviewPage = computed(() => !baseResumePage.value && activeTab.value === 'interview');
+
+function scrollPageTop() {
+  void nextTick(() => {
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  });
+}
 
 function updatePage() {
   baseResumePage.value = window.location.hash === '#base-resume';
+  activeTab.value = window.location.hash === '#interview' ? 'interview' : 'versions';
+  scrollPageTop();
 }
 
 onMounted(() => window.addEventListener('hashchange', updatePage));
@@ -121,6 +131,28 @@ let selectionEpoch = 0;
 let interviewRequest = 0;
 let applicationsRequest = 0;
 
+watch(selectedVersionId, id => {
+  if (id) sessionStorage.setItem('cv-selected-version', id);
+  else sessionStorage.removeItem('cv-selected-version');
+});
+
+async function enterInterview() {
+  if (!await beforeSwitch()) return;
+  editing.value = false;
+  appearanceOpen.value = false;
+  baseResumePage.value = false;
+  activeTab.value = 'interview';
+  window.location.hash = 'interview';
+  scrollPageTop();
+  await run(refreshInterviewView);
+}
+
+function leaveInterview() {
+  activeTab.value = 'versions';
+  window.location.hash = 'workspace';
+  scrollPageTop();
+}
+
 function invalidateInterview() {
   interviewRequest += 1;
   currentInterview.value = null;
@@ -194,6 +226,9 @@ onMounted(async () => {
     if (parent && jobId) {
       selectedCompanyId.value = parent.id;
       selectedJobId.value = jobId;
+      const savedVersionId = sessionStorage.getItem('cv-selected-version');
+      const savedVersion = selectedJob.value?.versions.find(version => version.id === savedVersionId);
+      if (savedVersion) showVersion(savedVersion);
       const epoch = ++selectionEpoch;
       const request = ++interviewRequest;
       const list = await api<InterviewSession[]>(`/api/interviews?job_id=${encodeURIComponent(jobId)}`);
@@ -663,6 +698,8 @@ async function startInterview() {
     if (existing && !confirm('开始新面试会删除该职位之前保存的面试记录，确定继续吗？')) return;
     busy.value = 'interview';
     activeTab.value = 'interview';
+    window.location.hash = 'interview';
+    scrollPageTop();
     try {
       const url = `/api/jobs/${encodeURIComponent(jobId)}/versions/${encodeURIComponent(versionId)}/interviews`;
       if (cloud) {
@@ -696,7 +733,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
 </script>
 
 <template>
-  <header class="atelier-header" :class="{ 'base-page': baseResumePage }" :style="{ '--navigation-width': navigationWidth + 'px' }">
+  <header v-show="!interviewPage" class="atelier-header" :class="{ 'base-page': baseResumePage }" :style="{ '--navigation-width': navigationWidth + 'px' }">
     <div class="atelier-title">
       <h1>{{ baseResumePage ? '基础简历' : '简历工作台' }}</h1>
       <a v-if="baseResumePage" class="button secondary page-nav-button" href="#workspace">← 返回工作台</a>
@@ -710,7 +747,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
   <BaseResume v-show="baseResumePage" :base="base" :on-base-change="onBaseChange" :api="api" :cloud="cloud"
     :wait-task="waitTask" :notify="notify" :before-reset="beforeSwitch" :on-reset="async () => resetWorkspace()" />
 
-  <div v-show="!baseResumePage" class="workspace wide-preview" :style="{ '--navigation-width': navigationWidth + 'px' }">
+  <div v-show="!baseResumePage && !interviewPage" class="workspace wide-preview" :style="{ '--navigation-width': navigationWidth + 'px' }">
     <aside id="application-navigation" class="card navigation" :inert="savingJob || undefined">
       <div class="section-heading"><h2>公司与职位</h2><button id="add-company" class="secondary small" type="button" @click="openCompanyForm()" :disabled="savingCompany">＋ 公司</button></div>
       <CompanyTree :companies="companies" :selected-company-id="selectedCompanyId" :selected-job-id="selectedJobId"
@@ -790,10 +827,9 @@ async function refreshInterviewView() { await refreshInterviews(); }
         </div>
       </details>
 
-      <div class="workspace-tabs" role="tablist" aria-label="工作区">
-        <button id="tab-versions" type="button" role="tab" :aria-selected="activeTab === 'versions'" @click="activeTab = 'versions'">简历版本</button>
-        <button id="tab-interview" type="button" role="tab" :aria-selected="activeTab === 'interview'"
-          @click="activeTab = 'interview'; run(refreshInterviewView)">模拟面试</button>
+      <div class="workspace-mode-switch">
+        <span>简历版本</span>
+        <button id="tab-interview" class="secondary" type="button" @click="enterInterview">模拟面试 →</button>
       </div>
       <section v-if="activeTab === 'versions'" id="versions-panel" role="tabpanel">
         <p v-if="currentVersion" class="notice">AI 生成内容未经事实核验。请核对简历内容后再导出。</p>
@@ -823,20 +859,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
           </button>
         </div>
       </section>
-      <template v-else>
-        <section id="interview-workspace" role="tabpanel">
-          <div v-if="busy === 'interview'" class="progress-status" role="status" aria-live="polite">
-            <span>正在根据此版本生成面试题和参考回答要点，请稍候…</span>
-            <progress aria-label="正在准备模拟面试" />
-          </div>
-          <div v-else-if="interviewStartVersion && !editing" class="interview-version-picker">
-            <button id="start-interview-here" type="button" :disabled="!!busy"
-              @click="restartInterview">用 V{{ interviewStartVersion.number }} {{ currentInterview ? '开始新面试' : '开始面试' }}</button>
-          </div>
-          <InterviewPanel v-show="busy !== 'interview'" :job-selected="!!selectedJob" :session="currentInterview" :api="api" :cloud="cloud"
-            :wait-task="waitTask" :notify="notify" :on-refresh="refreshInterviewView" />
-        </section>
-      </template>
+
       </template>
     </section>
 
@@ -876,6 +899,10 @@ async function refreshInterviewView() { await refreshInterviews(); }
       </footer>
     </aside>
   </div>
+  <InterviewWorkspace v-show="interviewPage" :active="interviewPage" :company="selectedCompany" :job="selectedJob"
+    :version="interviewStartVersion || null" :session="currentInterview" :generating="busy === 'interview'"
+    :can-start="!!interviewStartVersion && !editing && !busy" :api="api" :cloud="cloud" :wait-task="waitTask"
+    :notify="notify" :on-refresh="refreshInterviewView" :on-start="restartInterview" @back="leaveInterview" />
   <dialog v-if="companyFormOpen" ref="companyDialog" class="company-dialog" aria-labelledby="company-dialog-title"
     @cancel.prevent="closeCompanyForm" @close="companyFormOpen = false">
       <form v-if="companyFormOpen" id="company-form" class="compact-form company-details-form" @submit.prevent="saveCompany">

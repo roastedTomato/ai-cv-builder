@@ -5,6 +5,7 @@ import type { InterviewSession } from '../types';
 
 interface Props {
   jobSelected: boolean;
+  showContext?: boolean;
   session: InterviewSession | null;
   api: ApiClient;
   cloud: boolean;
@@ -88,7 +89,7 @@ async function run(action: 'answer' | 'all' | 'next' | 'end', turnId?: string) {
 
 <template>
   <section id="interview-panel" class="interview-panel">
-    <details v-if="session" id="interview-context">
+    <details v-if="session && showContext !== false" id="interview-context">
       <summary>查看本场招聘要求</summary>
       <p id="interview-requirements">{{ session.job_text || '' }}</p>
     </details>
@@ -97,7 +98,8 @@ async function run(action: 'answer' | 'all' | 'next' | 'end', turnId?: string) {
       <p v-else-if="!session" class="hint">选择一个已保存的简历版本后开始面试。</p>
       <template v-else>
         <div class="interview-toolbar">
-          <strong>{{ session.job_title || '目标职位' }} · V{{ session.version_number }}{{ session.version_deleted ? '（关联版本已删除）' : '' }} · {{ turns.length }} 题{{ session.status === 'ended' ? ' · 已结束' : '' }}</strong>
+          <strong v-if="showContext !== false">{{ session.job_title || '目标职位' }} · V{{ session.version_number }}{{ session.version_deleted ? '（关联版本已删除）' : '' }} · {{ turns.length }} 题{{ session.status === 'ended' ? ' · 已结束' : '' }}</strong>
+          <strong v-else>{{ turns.length }} 道题{{ session.status === 'ended' ? ' · 已结束' : '' }}</strong>
           <button v-if="session.status !== 'ended'" id="end-interview" class="secondary" type="button" :disabled="busy" @click="run('end')">结束本次面试</button>
         </div>
         <article v-for="(turn, index) in turns" :key="turn.id" class="interview-turn">
