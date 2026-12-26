@@ -1,0 +1,58 @@
+@font-face{font-family:ResumeSans;src:url('/static/fonts/NotoSansSC.ttf') format('truetype');font-weight:100 900;font-display:block}
+@font-face{font-family:ResumeSerif;src:url('/static/fonts/NotoSerifSC.ttf') format('truetype');font-weight:100 900;font-display:block}
+.pdf-pages,.pdf-pages *{box-sizing:border-box}
+.pdf-pages{width:210mm;text-align:left}
+.pdf-pages .pdf-page{position:relative;margin:0 0 20px;box-shadow:0 2px 18px #0002;overflow:visible;word-break:normal;overflow-wrap:anywhere;text-align:left}
+.pdf-pages .pdf-personal{position:static;min-height:0;text-align:left;background:transparent;color:inherit;font-family:inherit;margin:0;padding:0 0 7mm;display:flow-root;width:auto;height:auto;border:0;box-shadow:none}
+.pdf-pages .pdf-personal h1{position:static;min-height:0;text-align:left;font-family:inherit;font-weight:700;font-size:24pt;margin:0 0 2mm;color:inherit;line-height:1.3;letter-spacing:0}
+.pdf-pages .pdf-personal p{font:inherit;font-size:9pt;margin:0;line-height:1.5;white-space:pre-wrap;color:inherit}
+.pdf-pages .pdf-columns{display:flex;align-items:stretch;width:100%;margin:0;padding:0}
+.pdf-pages .pdf-column{flex-shrink:0;min-width:0;height:100%;padding:0;margin:0;display:flow-root}
+.pdf-pages .pdf-block{display:flow-root;width:100%;border:0;border-radius:0;box-shadow:none;cursor:default}
+.pdf-pages .pdf-block p{font:inherit;line-height:inherit;white-space:pre-wrap;margin:0 0 1mm;padding:0;letter-spacing:0}
+.pdf-pages .pdf-heading{font-family:inherit;line-height:1.35;letter-spacing:0;padding:0 0 1mm;margin:0 0 2mm}
+.pdf-pages .pdf-entry-title{font-weight:700!important;margin-top:1mm!important}
+.pdf-pages .pdf-dates{font-size:.85em!important}
+.pdf-pages .pdf-entry-end{margin-bottom:3mm!important}
+.pdf-pages .pdf-bullet{display:flex;gap:1.5mm;align-items:flex-start}
+.pdf-pages .pdf-marker{flex:0 0 4mm;text-align:right}
+.pdf-pages .pdf-bullet-text{min-width:0;flex:1}
+.resume-preview-shell{width:100%;min-width:0;overflow:hidden;background:#e8ebed;padding:12px 0}
+.resume-preview-zoom{width:794px;margin:auto}
+.render-error{color:#a32222;background:#fff1f0;padding:12px}
+@page{size:A4;margin:0}
+@media print{html,body,#root{margin:0!important;padding:0!important;background:transparent!important}.pdf-pages{margin:0!important}.pdf-pages .pdf-page{margin:0!important;box-shadow:none;break-after:page;print-color-adjust:exact;-webkit-print-color-adjust:exact}.pdf-pages .pdf-page:last-child{break-after:auto}.render-error{display:none}}
+
+/* Editor controls are overlays added after pagination; the print document stays plain. */
+.canvas-interactive .canvas-block{position:relative;outline:1px solid transparent;outline-offset:-1px;transition:outline-color .12s}
+.canvas-interactive .canvas-block:hover,.canvas-interactive .canvas-block:focus-within{outline-color:#98b7c3}
+.canvas-interactive .canvas-block.canvas-selected{outline-color:#477e91}
+.pdf-pages .canvas-drag-handle{position:absolute;right:2px;top:2px;z-index:2;width:25px;height:25px;min-height:0;padding:0;border:1px solid #a9bec7;border-radius:4px;background:#fff;color:#365c6c;font:20px/1 sans-serif;cursor:grab;opacity:0;box-shadow:0 1px 4px #0002}
+.canvas-block:hover>.canvas-drag-handle,.canvas-block:focus-within>.canvas-drag-handle,.canvas-selected>.canvas-drag-handle{opacity:1}
+.canvas-dragging .canvas-block{cursor:grabbing}
+.canvas-interactive .canvas-drop-before{box-shadow:inset 0 3px #2c7eaa!important}
+.canvas-interactive .canvas-drop-after{box-shadow:inset 0 -3px #2c7eaa!important}
+.canvas-interactive .canvas-drop-empty{outline:2px dashed #2c7eaa;outline-offset:-3px}
+.canvas-module-actions{display:flex;gap:6px;flex-wrap:wrap}.canvas-hidden-blocks{margin-top:12px}.canvas-hidden-blocks button{margin:5px 5px 0 0}
+@media(hover:none){.canvas-drag-handle{opacity:1!important}}
+@media print{.pdf-pages .canvas-drag-handle{display:none!important}.canvas-interactive .canvas-block,.canvas-interactive .canvas-drop-empty{outline:none!important}.canvas-interactive .canvas-drop-before,.canvas-interactive .canvas-drop-after{box-shadow:none!important}}
+.canvas-interactive .canvas-edit-field{cursor:text;border-radius:2px;outline-offset:2px}
+.canvas-interactive .canvas-edit-field:hover{outline:1px dashed #467e94;background:#eaf5ff66}
+.canvas-edit-field:empty::before{content:attr(data-placeholder);color:#7b8791;font-weight:400}
+.canvas-inline-editor{z-index:10000!important;resize:both!important;max-width:calc(100vw - 12px);max-height:65vh;box-sizing:border-box!important;background:#fff!important;border:2px solid #467e94!important;border-radius:3px!important;padding:3px!important;box-shadow:0 4px 18px #0003;margin:0!important;outline:none!important;white-space:pre-wrap}
+.canvas-content-actions{display:none;position:absolute;left:0;top:100%;z-index:8;background:white;border:1px solid #b4cbd4;border-radius:4px;padding:4px;box-shadow:0 2px 8px #0002;font:11px/1.4 sans-serif;color:#233a45;max-width:100%;flex-wrap:wrap;gap:4px}
+.canvas-selected>.canvas-content-actions{display:flex}
+.canvas-content-action{font:11px/1.4 sans-serif!important;padding:2px 5px!important;min-height:0!important;background:#f2f7fa!important;color:#244b5e!important;border:1px solid #c3d4dd!important;border-radius:3px!important;white-space:nowrap}
+.pdf-bullet>.canvas-content-action{display:none}.canvas-selected .pdf-bullet:hover>.canvas-content-action{display:inline-block}
+.canvas-entry-actions{display:flex;gap:3px;align-items:center;flex-wrap:wrap}
+.canvas-add-content{font:12px/1.4 sans-serif;display:flex;gap:5px;flex-wrap:wrap;padding:8px;width:100%;box-sizing:border-box;color:#3b5260;position:sticky;top:0;z-index:9;background:#f4f8fa}
+.canvas-add-content button{font:12px/1.4 sans-serif;min-height:0;padding:3px 6px;background:white;color:#2c5263;border:1px solid #c8d8de;border-radius:3px}
+@media print{.canvas-add-content,.canvas-content-actions,.canvas-content-action,.canvas-inline-editor{display:none!important}}
+.canvas-edit-field[data-fragment-empty=true]{display:none}
+.canvas-selected .pdf-bullet:hover>.canvas-content-action{position:absolute;right:0;z-index:8}
+
+.canvas-remove-bullet{display:none!important}
+.canvas-selected [data-bullet]:hover>.canvas-remove-bullet,.canvas-selected [data-bullet]:focus-within>.canvas-remove-bullet{display:inline-block!important;position:absolute;right:0;z-index:8}
+.canvas-interactive [data-bullet]{position:relative}
+@media print{.canvas-remove-bullet{display:none!important}}
+@media print{.canvas-selected [data-bullet]:hover>.canvas-remove-bullet,.canvas-selected [data-bullet]:focus-within>.canvas-remove-bullet{display:none!important}}

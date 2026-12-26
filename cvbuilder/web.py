@@ -12,7 +12,7 @@ API contract:
 * DELETE /api/jobs/{id}/versions/{version_id} removes one version
 * POST /api/import -> {draft_id,format,draft}; POST /api/import/{id}/confirm -> resume
 * POST /api/generate {job_text} -> unverified editable resume draft
-* POST /api/export {template_id,format,body_text} -> DOCX/PDF download
+* POST /api/export {format:pdf,resume_content,module_order,visual_settings} -> PDF download
 Errors always use {"error":{"code":"...","message":"..."}}.
 Import drafts live only in memory until explicit confirmation. Edited resume
 payloads are export-only and are not treated as AI-validated facts.
@@ -39,7 +39,7 @@ from .cli import ROOT, read_json
 from .importers import ImportErrorBase, extract_text
 from .importers.fields import complete_explicit_experience_fields, extract_personal, keep_explicit_skills
 from .mysql_storage import MySQLResumeStore, MySQLJobStore
-from .templates import DEFAULT_TEMPLATE_ID, PUBLIC_TEMPLATES, TEMPLATE_IDS, convert_to_pdf, fill_template, fill_template_text, fill_template_modular
+from .layout import default_layout
 
 SCHEMAS = ROOT / "docs" / "schemas"
 WEB_DIR = ROOT / "web"
@@ -60,16 +60,9 @@ def _interview_error(exc: Exception, fallback: str) -> dict[str, str]:
 
 
 def validate_editor_payload(content: Any, order: Any, settings: Any) -> None:
-    """Validate the version envelope without schema/fact-checking generated content."""
-    if not isinstance(content, dict) or not isinstance(order, list) or not all(isinstance(item, str) for item in order) or len(order) != len(set(order)) or not set(order).issubset(RESUME_MODULES) or not isinstance(settings, dict):
-        raise ValueError("简历内容、模块顺序或外观设置无效。")
-    if settings.get("template_id", "template-01") not in TEMPLATE_IDS:
-        raise ValueError("请选择有效模板。")
-    if settings.get("page_width", "standard") not in {"narrow", "standard", "wide"}:
-        raise ValueError("页面宽度设置无效。")
-    color = settings.get("color", "#2C5263")
-    if not isinstance(color, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
-        raise ValueError("主题颜色必须是 HEX 色值。")
+    """Validate presentation boundaries without checking generated facts."""
+    from .layout import snapshot
+    snapshot(content, order, settings)
 
 
 @app.middleware("http")
@@ -137,7 +130,7 @@ async def index(request: Request):
 
 @app.get("/api/templates")
 async def list_templates():
-    return list(PUBLIC_TEMPLATES)
+    return [{"id": "single", "name": "单栏"}, {"id": "double", "name": "双栏"}]
 
 
 @app.get("/api/resume")
@@ -261,7 +254,7 @@ async def create_job_version(job_id: str):
         raise HTTPException(502, detail={"code": "ai_error", "message": message}) from exc
     module_order = [key for key in ("summary", "education", "work", "projects", "skills", "certificates") if content.get(key)]
     try:
-        return job_store.create_version(parent[0]["id"], job_id, content, module_order, {"template_id": DEFAULT_TEMPLATE_ID, "color": "#2C5263", "page_width": "standard"}, job_text=job["job_text"])
+        return job_store.create_version(parent[0]["id"], job_id, content, module_order, default_layout(), job_text=job["job_text"])
     except ValueError as exc:
         code = "conflict" if "请刷新后重试" in str(exc) else "version_exists"
         raise HTTPException(409, detail={"code": code, "message": str(exc)}) from exc
@@ -612,40 +605,20 @@ async def generate(payload: dict[str, Any]):
 
 @app.post("/api/export")
 async def export_resume(payload: dict[str, Any]):
-    template_id, fmt, resume = payload.get("template_id"), payload.get("format"), payload.get("resume")
-    body_text = payload.get("body_text")
-    resume_content = payload.get("resume_content")
-    module_order = payload.get("module_order")
-    visual_settings = payload.get("visual_settings") or {}
-    templates = {template: ROOT / "templates" / f"{template}.docx" for template in TEMPLATE_IDS}
-    if template_id not in templates or fmt not in {"docx", "pdf"}:
-        raise HTTPException(422, detail={"code": "validation_error", "message": "请选择有效模板和导出格式。"})
-    if resume_content is not None:
-        try:
-            validate_editor_payload(resume_content, module_order, visual_settings)
-        except ValueError as exc:
-            raise HTTPException(422, detail={"code": "validation_error", "message": str(exc)}) from exc
-    elif body_text is None:
-        validate(resume, "generated-resume.schema.json")
-    elif not isinstance(body_text, str) or len(body_text.strip()) < 3:
-        raise HTTPException(422, detail={"code": "validation_error", "message": "请先生成并检查简历正文。"})
+    from .layout import snapshot
+    from .pdf_export import render_pdf, PDFExportError
+    from fastapi.responses import Response
+    if payload.get("format") != "pdf":
+        raise HTTPException(422, detail={"code": "validation_error", "message": "网页仅支持导出 PDF。"})
     try:
-        with tempfile.TemporaryDirectory(prefix="cvbuilder-export-") as folder:
-            path = Path(folder) / "resume.docx"
-            if resume_content is not None:
-                fill_template_modular(templates[template_id], resume_content, module_order, visual_settings, path)
-            elif body_text is None:
-                fill_template(templates[template_id], resume, path)
-            else:
-                fill_template_text(templates[template_id], body_text, path)
-            if fmt == "pdf":
-                path = convert_to_pdf(path)
-            data = path.read_bytes()
-        from fastapi.responses import Response
-        media = "application/pdf" if fmt == "pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="resume.{fmt}"'})
-    except Exception as exc:
-        raise HTTPException(422, detail={"code": "export_error", "message": "导出失败，请检查模板或 LibreOffice 配置。"}) from exc
+        data = snapshot(payload.get("resume_content"), payload.get("module_order"), payload.get("visual_settings"))
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "validation_error", "message": str(exc)}) from exc
+    try:
+        result = await render_pdf(data)
+        return Response(result, media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="resume.pdf"'})
+    except PDFExportError as exc:
+        raise HTTPException(422, detail={"code": "export_error", "message": str(exc)}) from exc
 
 
 def main() -> None:

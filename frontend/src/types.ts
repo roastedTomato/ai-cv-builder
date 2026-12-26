@@ -1,8 +1,6 @@
-export interface VisualSettings {
-  template_id?: string;
-  color?: string;
-  page_width?: string;
-}
+import { normalizeLayout, moduleKeys } from './layout';
+import type { LayoutSettings } from './layout';
+export type VisualSettings=Partial<LayoutSettings>&{template_id?:string;color?:string;page_width?:string};
 
 export interface ResumeContent {
   personal?: { name?: string; email?: string; phone?: string; location?: string };
@@ -108,10 +106,8 @@ export function versionDate(version: Version): string {
 export function normalizeVersion(version: Version): Version {
   // API versions are JSON data; this also unwraps Vue's reactive proxies.
   const value = JSON.parse(JSON.stringify(version)) as Version;
-  const hasModule = (module: unknown) => Array.isArray(module) ? module.length > 0 : Boolean(module);
-  const order = (value.module_order || []).filter(key => sections.some(([id]) => id === key) && hasModule(value.resume_content?.[key]));
-  sections.forEach(([key]) => { if (hasModule(value.resume_content?.[key]) && !order.includes(key)) order.push(key); });
-  value.module_order = order;
-  value.visual_settings ||= {};
+  value.module_order=[...new Set((value.module_order || []).filter(k=>moduleKeys.includes(k as typeof moduleKeys[number])))];
+  moduleKeys.forEach(k=>{if(!value.module_order.includes(k))value.module_order.push(k);const items=value.resume_content?.[k];if(Array.isArray(items))value.resume_content[k]=items.map(x=>typeof x==='string'?{text:x}:x);});
+  value.visual_settings=normalizeLayout(value.visual_settings);
   return value;
 }

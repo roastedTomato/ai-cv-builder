@@ -4,6 +4,7 @@ WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json frontend/tsconfig.json frontend/vite.config.ts ./frontend/
 RUN cd frontend && npm ci --no-audit --no-fund
 COPY frontend/src ./frontend/src
+COPY web/static/resume-layout.json ./web/static/resume-layout.json
 RUN cd frontend && npm run build
 
 FROM --platform=linux/arm64 python:3.12-slim-bookworm

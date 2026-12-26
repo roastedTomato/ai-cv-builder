@@ -1659,3 +1659,12 @@ button.button-text:hover:not(:disabled) {
 
 .resume-column > .section-heading .interview-entry { gap: 6px; }
 .resume-column > .section-heading .interview-entry svg { width: 14px; height: 14px; }
+
+/* Stage 7 controls are scoped to preserve the current main workspace. */
+.builder-toolbar{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}
+.builder-block-list{border-top:1px solid #ddd;margin-top:20px;padding-top:12px}.builder-block-list .hint{font-size:12px}.builder-block-list h3{font-size:15px}
+.builder-block-row{padding:8px;border:1px solid transparent;border-bottom-color:#ddd;border-radius:6px}.builder-block-row.selected{background:#eff6f7;border-color:#477e91}.builder-block-row.hidden{opacity:.65}
+.builder-block-row>div{display:flex;gap:5px;align-items:center;margin:4px 0}.builder-block-row button.small{font-size:11px;padding:4px 6px}.builder-handle{cursor:grab;font-size:20px}.builder-block-name{flex:1;background:transparent;color:inherit;font-size:13px;text-align:left;justify-content:flex-start;padding:4px}
+.builder-style-fields{display:grid;gap:10px;margin:14px 0}.builder-style-fields>label{display:grid;grid-template-columns:minmax(100px,1fr) minmax(85px,1fr);gap:8px;align-items:center;font-size:12px;margin:0}.builder-style-fields input,.builder-style-fields select{width:100%;min-width:0;padding:6px;font-size:12px}.builder-color{display:flex;gap:5px;align-items:center}.builder-color input[type=color]{height:32px;padding:2px}
+.appearance-panel .appearance-section summary{font-size:14px;font-weight:650;cursor:pointer}.builder-content label{font-size:12px}.builder-content input,.builder-content textarea{width:100%;box-sizing:border-box;font-size:12px;display:block;margin-top:4px}.builder-content article{border-bottom:1px solid #ddd;padding:10px 0}.builder-content button{margin:4px}.builder-block-row button[aria-pressed=true]{outline:1px solid #477e91}
+@media(max-width:700px){.builder-block-list{max-height:400px;overflow:auto}.builder-style-fields>label{grid-template-columns:1fr 1fr}}

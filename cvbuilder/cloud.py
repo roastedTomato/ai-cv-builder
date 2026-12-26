@@ -19,7 +19,7 @@ except ImportError:  # Local unit tests can run before the cloud extra is instal
     Mangum = None
 
 from .remote_mysql_storage import RemoteMySQLStore
-from .templates import PUBLIC_TEMPLATES, TEMPLATE_IDS
+from .layout import default_layout
 from .web import validate, validate_required_base_fields, validate_editor_payload
 
 CloudStore = RemoteMySQLStore
@@ -101,7 +101,7 @@ def _task(store: CloudStore, kind: str, task_input: dict[str, Any]) -> dict[str,
 
 @app.get("/api/templates")
 def templates(_store: CloudStore = Depends(cloud_store)):
-    return list(PUBLIC_TEMPLATES)
+    return [{"id": "single", "name": "单栏"}, {"id": "double", "name": "双栏"}]
 
 
 @app.get("/api/resume")
@@ -452,17 +452,23 @@ def generate(payload: dict[str, Any], store: CloudStore = Depends(cloud_store)):
 
 @app.post("/api/export")
 def export(payload: dict[str, Any], store: CloudStore = Depends(cloud_store)):
+    from .layout import snapshot
     job_id, version_id = payload.get("job_id"), payload.get("version_id")
-    template_id, fmt = payload.get("template_id"), payload.get("format")
-    if template_id not in TEMPLATE_IDS or fmt not in {"docx", "pdf"}:
-        fail(422, "validation_error", "请选择有效模板和导出格式。")
+    if payload.get("format") != "pdf":
+        fail(422, "validation_error", "网页仅支持导出 PDF。")
+    if not isinstance(job_id, str) or not isinstance(version_id, str):
+        fail(422, "validation_error", "岗位和版本 ID 无效。")
     try:
         _, job = store.get_job(job_id)
-        if not any(version.get("id") == version_id for version in job["versions"]):
-            raise KeyError(version_id)
-    except (KeyError, TypeError):
+        version = next(v for v in job["versions"] if v.get("id") == version_id)
+    except (KeyError, TypeError, StopIteration):
         fail(404, "not_found", "岗位简历版本不存在。")
-    return _task(store, "export", {"job_id": job_id, "version_id": version_id, "template_id": template_id, "format": fmt})
+    source = payload if "resume_content" in payload else version
+    try:
+        frozen = snapshot(source.get("resume_content"), source.get("module_order"), source.get("visual_settings"))
+    except ValueError as exc:
+        fail(422, "validation_error", str(exc))
+    return _task(store, "export", {"job_id": job_id, "version_id": version_id, "format": "pdf", "snapshot": frozen})
 
 
 @app.get("/api/tasks/{task_id}")

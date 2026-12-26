@@ -17,7 +17,7 @@ from . import ai, interview_ai
 from .cli import ROOT
 from .importers import ImportErrorBase, extract_text
 from .importers.fields import complete_explicit_experience_fields, extract_personal, keep_explicit_skills
-from .templates import DEFAULT_TEMPLATE_ID, TEMPLATE_IDS, convert_to_pdf, fill_template_modular
+from .layout import default_layout
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_INLINE_RESULT_BYTES = 300 * 1024
@@ -139,7 +139,7 @@ def _generate_version(store: Any, task_input: dict[str, Any]) -> dict[str, Any]:
     try:
         version = store.create_version(
             company["id"], job_id, content, order,
-            {"template_id": DEFAULT_TEMPLATE_ID, "color": "#2C5263", "page_width": "standard"},
+            default_layout(),
             job_text, initial_only=True,
         )
     except ValueError as exc:
@@ -237,32 +237,24 @@ def _generate(store: Any, task_input: dict[str, Any]) -> dict[str, Any]:
 
 
 def _export(task_id: str, user_id: str, store: Any, task_input: dict[str, Any], bucket: str, s3: Any) -> dict[str, Any]:
-    job_id = _required_text(task_input.get("job_id"), "岗位 ID")
-    version_id = _required_text(task_input.get("version_id"), "版本 ID")
+    from .layout import snapshot
+    from .pdf_export import render_pdf, PDFExportError
+    import asyncio
+    if task_input.get("format") != "pdf":
+        raise TaskFailure("invalid_task", "网页仅支持导出 PDF。")
+    frozen = task_input.get("snapshot")
+    if not isinstance(frozen, dict):
+        raise TaskFailure("invalid_task", "旧导出任务不包含编辑快照，请重新导出。")
     try:
-        _, job = store.get_job(job_id)
-        version = next(v for v in job["versions"] if v["id"] == version_id)
-    except (KeyError, StopIteration) as exc:
-        raise TaskFailure("not_found", "岗位简历版本不存在。") from exc
-    template_id = task_input.get("template_id")
-    fmt = task_input.get("format")
-    if template_id not in TEMPLATE_IDS or fmt not in {"docx", "pdf"}:
-        raise TaskFailure("invalid_task", "请选择有效模板和导出格式。")
-    content = version["resume_content"]
-    order = version["module_order"]
-    settings = dict(version["visual_settings"])
-    if not isinstance(content, dict) or not isinstance(order, list) or not set(order).issubset(MODULES):
-        raise TaskFailure("invalid_task", "简历内容或模块顺序无效。")
-    settings["template_id"] = template_id
-    with tempfile.TemporaryDirectory(prefix="cvbuilder-export-") as folder:
-        path = Path(folder) / "resume.docx"
-        fill_template_modular(ROOT / "templates" / f"{template_id}.docx", content, order, settings, path)
-        if fmt == "pdf":
-            path = convert_to_pdf(path)
-        key = f"exports/{user_id}/{task_id}.{fmt}"
-        media = "application/pdf" if fmt == "pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        s3.upload_file(str(path), bucket, key, ExtraArgs={"ContentType": media})
-    return {"key": key, "format": fmt}
+        frozen = snapshot(frozen.get("resume_content"), frozen.get("module_order"), frozen.get("visual_settings"))
+        result = asyncio.run(render_pdf(frozen))
+    except ValueError as exc:
+        raise TaskFailure("invalid_task", str(exc)) from exc
+    except PDFExportError as exc:
+        raise TaskFailure("export_error", str(exc)) from exc
+    key = f"exports/{user_id}/{task_id}.pdf"
+    s3.put_object(Bucket=bucket, Key=key, Body=result, ContentType="application/pdf")
+    return {"key": key, "format": "pdf"}
 
 
 def process_task(user_id: str, task_id: str, *, store: Any = None, s3_client: Any = None, bucket: str | None = None) -> dict[str, Any]:

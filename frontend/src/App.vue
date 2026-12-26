@@ -1,25 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api, errorMessage, isCloud, json, objectResult, queuedTask, stringField, waitTask } from './api';
-import type { BaseResumeData, Company, InterviewSession, Job, Template, Version, VisualSettings } from './types';
-import { normalizeVersion, sidebarModules } from './types';
+import type { BaseResumeData, Company, InterviewSession, Job, Version, VisualSettings } from './types';
+import { normalizeVersion } from './types';
+import { defaultLayout, normalizeLayout, readingOrder, moduleKeys } from './layout';
+import type { LayoutSettings, ModuleKey } from './layout';
+import BuilderSettings from './components/BuilderSettings.vue';
 import BaseResume from './components/BaseResume.vue';
 import CompanyTree from './components/CompanyTree.vue';
 import InterviewWorkspace from './components/InterviewWorkspace.vue';
 import ResumePreview from './components/ResumePreview.vue';
 import RecordActions from './components/RecordActions.vue';
 
-const colors = [
-  { value: '#2C5263', name: '墨染蓝' }, { value: '#16766d', name: '青碧' },
-  { value: '#647a9e', name: '雾蓝' }, { value: '#707956', name: '苔绿' },
-  { value: '#7a4b78', name: '暮紫' }, { value: '#927559', name: '素纸' },
-];
-const widths = [
-  { value: 'narrow', name: '古典雅宋', width: '窄幅' },
-  { value: 'standard', name: '简约内敛', width: '标准' },
-  { value: 'wide', name: '现代留白', width: '宽幅' },
-];
-const visualDefaults: VisualSettings = { template_id: 'template-04', color: '#2C5263', page_width: 'standard' };
+const visualDefaults = defaultLayout();
 const snapshot = (version: Version | null) => version ? JSON.stringify({
   resume_content: version.resume_content, module_order: version.module_order,
   visual_settings: version.visual_settings,
@@ -27,7 +20,6 @@ const snapshot = (version: Version | null) => version ? JSON.stringify({
 
 const base = ref<BaseResumeData | null>(null);
 const companies = ref<Company[]>([]);
-const templates = ref<Template[]>([]);
 const selectedCompanyId = ref<string | null>(null);
 const selectedJobId = ref<string | null>(null);
 const selectedVersionId = ref<string | null>(null);
@@ -36,7 +28,9 @@ const savedSnapshot = ref('');
 const editing = ref(false);
 const savingVersion = ref(false);
 const saveFeedback = ref<{ text: string; error: boolean } | null>(null);
-const visual = ref<VisualSettings>({ ...visualDefaults });
+const visual = ref<VisualSettings>(defaultLayout());
+const layout = computed(() => normalizeLayout(visual.value));
+const selectedBlock = ref('summary');
 const activeTab = ref<'versions' | 'interview'>(window.location.hash === '#interview' ? 'interview' : 'versions');
 const baseResumePage = ref(window.location.hash === '#base-resume');
 const interviewPage = computed(() => !baseResumePage.value && activeTab.value === 'interview');
@@ -215,12 +209,11 @@ onMounted(async () => {
   await window.cvAuth?.ready;
   if (cloud && document.querySelector('main')?.hidden) return;
   try {
-    const [loadedBase, loadedTemplates, applications] = await Promise.all([
-      api<BaseResumeData | null>('/api/resume'), api<Template[]>('/api/templates'),
+    const [loadedBase, applications] = await Promise.all([
+      api<BaseResumeData | null>('/api/resume'),
       api<{ companies: Company[] }>('/api/applications'),
     ]);
     base.value = loadedBase;
-    templates.value = loadedTemplates;
     companies.value = applications.companies || [];
     const jobId = sessionStorage.getItem('cv-selected-job');
     const parent = companies.value.find(company => company.jobs?.some(job => job.id === jobId));
@@ -302,6 +295,19 @@ async function saveVersion(asNew: boolean): Promise<boolean> {
   finally { savingVersion.value = false; }
 }
 
+async function saveDraft() {
+  if(!currentVersion.value||!selectedJob.value||!selectedVersionId.value||savingVersion.value)return;
+  const job=selectedJob.value, id=selectedVersionId.value,epoch=selectionEpoch;
+  const candidate=normalizeVersion({...currentVersion.value,visual_settings:visual.value});
+  savingVersion.value=true;
+  try{const saved=await api<Version>(`/api/jobs/${encodeURIComponent(job.id)}/versions/${encodeURIComponent(id)}/draft`,json('PUT',{resume_content:candidate.resume_content,module_order:candidate.module_order,visual_settings:candidate.visual_settings}));job.resume_draft=saved;
+  if(selectionMatches(epoch,job.id,id)){savedSnapshot.value=snapshot(candidate);notify('草稿已保存，正式版本不变。');}}
+  catch(error){notify(errorMessage(error),true);}finally{savingVersion.value=false;}
+}
+function warnUnload(event:BeforeUnloadEvent){if(dirty.value){event.preventDefault();event.returnValue='';}}
+onMounted(()=>window.addEventListener('beforeunload',warnUnload));
+onUnmounted(()=>window.removeEventListener('beforeunload',warnUnload));
+
 async function beforeSwitch(): Promise<boolean> {
   if (savingVersion.value || savingJob.value) return false;
   if ((jobFormOpen.value || jobEditing.value) && !closeJobForm()) return false;
@@ -359,6 +365,7 @@ function showVersion(version: Version) {
   jobDetailsOpen.value = false;
   appearanceOpen.value = false;
   const next = normalizeVersion(version);
+  if(version.visual_settings?.schema_version!==1) notify('历史模板已转换为区块布局，保存后应用新样式。');
   selectionEpoch += 1;
   saveFeedback.value = null;
   selectedVersionId.value = version.id;
@@ -376,7 +383,7 @@ async function openDraft() {
   selectionEpoch += 1;
   selectedVersionId.value = saved.id;
   draft.value = normalizeVersion(saved);
-  visual.value = { ...visualDefaults, ...saved.visual_settings };
+  visual.value = normalizeLayout(saved.visual_settings);
   savedSnapshot.value = snapshot(draft.value);
   activeTab.value = 'versions';
   editing.value = true;
@@ -610,44 +617,102 @@ async function createVersion() {
   finally { busy.value = null; }
 }
 
-function updateVisual(key: keyof VisualSettings, value: string) {
+function commitEditor(change: (next: Version, settings: LayoutSettings) => void) {
   if (!currentVersion.value || savingVersion.value) return;
-  saveFeedback.value = null;
-  const next = { ...visual.value, [key]: value };
-  visual.value = next;
-  draft.value = { ...normalizeVersion(draft.value || currentVersion.value), visual_settings: next };
-  editing.value = true;
+  saveFeedback.value=null;
+  const next = normalizeVersion(currentVersion.value);
+  const settings = normalizeLayout(visual.value);
+  const before = JSON.stringify({ ...next, visual_settings: settings });
+  change(next, settings);
+  next.visual_settings = settings;
+  if (JSON.stringify(next) === before) return;
+  draft.value = next; visual.value = settings; editing.value = true;
 }
-
-function updateField(path: string, value: string) {
-  if (!editing.value || !currentVersion.value) return;
-  const next = normalizeVersion(draft.value || currentVersion.value);
-  const parts = path.split('.');
-  let target: unknown = next.resume_content;
-  for (const part of parts.slice(0, -1)) {
-    if (!target || typeof target !== 'object') return;
-    target = (target as Record<string, unknown>)[part];
-  }
-  if (target && typeof target === 'object') (target as Record<string, unknown>)[parts.at(-1)!] = value;
-  draft.value = next;
+function setLayout(value: 'single'|'double') {
+  commitEditor((next, settings) => {
+    if (value === 'single' && settings.layout === 'double') next.module_order = readingOrder(next.module_order, settings);
+    settings.layout = value;
+  });
 }
-
-function moveModule(key: string, direction: -1 | 1) {
-  if (!currentVersion.value) return;
-  const next = normalizeVersion(draft.value || currentVersion.value);
-  const from = next.module_order.indexOf(key);
-  let to = from + direction;
-  if (visual.value.template_id === 'template-06') {
-    const onSidebar = sidebarModules.includes(key);
-    while (to >= 0 && to < next.module_order.length && sidebarModules.includes(next.module_order[to]) !== onSidebar) {
-      to += direction;
+function setStyle(scope: 'global'|'columns'|'block', key:string, value:unknown) {
+  commitEditor((_next, settings) => {
+    const target = scope === 'global' ? settings.global_style : scope === 'columns' ? settings.columns : settings.blocks[selectedBlock.value as ModuleKey]?.style;
+    if (!target) return;
+    if (value === undefined) delete (target as unknown as Record<string, unknown>)[key];
+    else (target as unknown as Record<string, unknown>)[key] = value;
+  });
+}
+function resetStyle(scope: 'global'|'block') {
+  commitEditor((_next, settings) => {
+    if (scope === 'global') settings.global_style = defaultLayout().global_style;
+    else if (settings.blocks[selectedBlock.value as ModuleKey]) settings.blocks[selectedBlock.value as ModuleKey].style = {};
+  });
+}
+function toggleBlock(key:string) { commitEditor((_next,s) => { s.blocks[key as ModuleKey].visible = !s.blocks[key as ModuleKey].visible; }); }
+function setColumn(key:string, column:'left'|'right') { commitEditor((_next,s) => { s.blocks[key as ModuleKey].column = column; }); }
+function dropBlock(key:string,column:'left'|'right',target:string|null,after:boolean) {
+  commitEditor((next,settings) => {
+    if(!next.module_order.includes(key) || target===key || (target!==null && !next.module_order.includes(target))) return;
+    if(settings.layout==='double') settings.blocks[key as ModuleKey].column=column;
+    const order=next.module_order.filter(item=>item!==key);
+    let index=target===null ? -1 : order.indexOf(target)+(after?1:0);
+    if(index<0) {
+      let last=-1;
+      order.forEach((item,i)=>{if(settings.layout==='single'||settings.blocks[item as ModuleKey].column===column)last=i;});
+      index=last+1;
     }
-  }
-  if (from >= 0 && to >= 0 && to < next.module_order.length) {
-    [next.module_order[from], next.module_order[to]] = [next.module_order[to], next.module_order[from]];
-  }
-  draft.value = next;
+    order.splice(index,0,key);
+    next.module_order=order;
+  });
 }
+function updateField(path: string, value: string) {
+  commitEditor((next) => {
+    const parts = path.split('.');
+    if (parts.some(p=>['__proto__','constructor','prototype'].includes(p))) return;
+    if(path.startsWith('personal.') && (!next.resume_content.personal || typeof next.resume_content.personal!=='object' || Array.isArray(next.resume_content.personal))) next.resume_content.personal={};
+    let target: unknown = next.resume_content;
+    for (const part of parts.slice(0,-1)) {
+      if (!target || typeof target !== 'object') return;
+      target = (target as Record<string,unknown>)[part];
+    }
+    if (target && typeof target === 'object') (target as Record<string,unknown>)[parts.at(-1)!] = value;
+  });
+}
+function moveModule(key:string,direction:-1|1) {
+  commitEditor((next,s) => {
+    const group=next.module_order.filter(k=>s.layout==='single'||s.blocks[k as ModuleKey].column===s.blocks[key as ModuleKey].column);
+    const other=group[group.indexOf(key)+direction];
+    if (!other) return;
+    const from=next.module_order.indexOf(key),to=next.module_order.indexOf(other);
+    [next.module_order[from],next.module_order[to]]=[next.module_order[to]!,next.module_order[from]!];
+  });
+}
+function addContent(key:string,kind:'entry'|'bullet', index?:number) {
+  if(!moduleKeys.includes(key as ModuleKey))return;
+  selectedBlock.value=key;
+  commitEditor((next,settings) => {
+    settings.blocks[key as ModuleKey].visible=true;
+    const previous=next.resume_content[key];
+    if (!Array.isArray(previous)) next.resume_content[key]=typeof previous==='string'&&previous.trim()?[{text:previous}]:[];
+    const entries=next.resume_content[key] as Record<string,unknown>[];
+    if (kind==='entry') entries.push(key==='summary'?{text:''}:{title:'',organization:'',start_date:'',end_date:'',bullets:[]});
+    else if(index!==undefined && entries[index]) {
+      if (!Array.isArray(entries[index].bullets)) entries[index].bullets=[];
+      (entries[index].bullets as {text:string}[]).push({text:''});
+    }
+  });
+}
+function removeContent(key:string,index:number,bullet?:number) {
+  if(!moduleKeys.includes(key as ModuleKey) || !Number.isInteger(index) || index<0 || (bullet!==undefined && (!Number.isInteger(bullet)||bullet<0)))return;
+  commitEditor(next => {
+    const entries=next.resume_content[key];
+    if(typeof entries==='string' && index===0 && bullet===undefined){next.resume_content[key]=[];return;}
+    if (!Array.isArray(entries)) return;
+    if (bullet===undefined) entries.splice(index,1);
+    else if(Array.isArray(entries[index]?.bullets)) entries[index].bullets.splice(bullet,1);
+  });
+}
+function selectBlock(key:string) { selectedBlock.value=key; }
 
 function cancelVersion() {
   appearanceOpen.value = false;
@@ -659,23 +724,22 @@ function cancelVersion() {
   notify('已放弃本次未保存修改。');
 }
 
-async function exportResume(format: 'docx' | 'pdf') {
-  if (!currentVersion.value || editing.value || !selectedJobId.value || busy.value) return;
+async function exportResume() {
+  if (!currentVersion.value || !selectedJobId.value || busy.value) return;
   busy.value = 'export';
+  const format = 'pdf';
+  const exportSnapshot = JSON.parse(JSON.stringify({resume_content:currentVersion.value.resume_content,module_order:currentVersion.value.module_order,visual_settings:visual.value}));
   try {
     if (cloud) {
       const queued = queuedTask(await api('/api/export', json('POST', {
-        job_id: selectedJobId.value, version_id: selectedVersionId.value, template_id: visual.value.template_id, format,
+        job_id: selectedJobId.value, version_id: selectedVersionId.value, format, ...exportSnapshot,
       })));
       await waitTask(queued.task_id, objectResult);
       const file = await api<{ url: string; format: string }>(`/api/download/${queued.task_id}`);
       const link = document.createElement('a'); link.href = file.url; link.download = `resume.${file.format}`; link.click();
     } else {
       const response = await api<Response>('/api/export', json('POST', {
-        template_id: visual.value.template_id, format,
-        resume_content: currentVersion.value.resume_content,
-        module_order: currentVersion.value.module_order,
-        visual_settings: visual.value,
+        format, ...exportSnapshot,
       }));
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a'); link.href = url; link.download = `resume.${format}`; link.click();
@@ -832,6 +896,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
         </template>
         <template v-else>
           <button id="save-current-version" type="button" :disabled="savingVersion" @click="saveVersion(false)">保存修改</button>
+          <button id="save-resume-draft" class="secondary" type="button" :disabled="savingVersion" @click="saveDraft">保存草稿</button>
           <button id="save-version" class="secondary" type="button" :disabled="savingVersion" @click="saveVersion(true)">另存为新版本</button>
           <button id="open-appearance" class="secondary" type="button" :disabled="savingVersion" @click="appearanceOpen = true">排版设置</button>
           <button id="cancel-version" class="button-text" type="button" :disabled="savingVersion" @click="cancelVersion">取消</button>
@@ -842,16 +907,16 @@ async function refreshInterviewView() { await refreshInterviews(); }
         <div v-if="currentVersion" class="notice resume-export-notice">
           <span>AI 生成内容未经事实核验。请核对简历内容后再导出。</span>
           <RecordActions class="export-menu" label="导出简历" text="导出" :disabled="!!busy">
-            <button id="export-pdf" type="button" :disabled="!!busy" @click="exportResume('pdf')">导出 PDF</button>
-            <button id="export" type="button" :disabled="!!busy" @click="exportResume('docx')">导出 Word</button>
+            <button id="export-pdf" type="button" :disabled="!!busy" @click="exportResume()">导出 PDF</button>
           </RecordActions>
         </div>
         <div v-if="busy === 'generate' || busy === 'export'" id="generation-progress" class="progress-status" role="status" aria-live="polite">
           <span>{{ busy === 'generate' ? '正在根据基础简历和岗位要求生成简历模块…' : '正在导出文件…' }}</span>
           <progress aria-label="正在处理岗位简历" />
         </div>
-        <ResumePreview v-if="currentVersion" :job="selectedJob" :version="currentVersion" :editing="editing" :visual="visual" :inert="savingVersion || undefined"
-          :on-field="updateField" :on-move="moveModule" />
+        <p v-if="currentVersion && dirty" class="hint">当前修改未保存</p>
+        <ResumePreview v-if="currentVersion" :key="currentVersion.id" :job="selectedJob" :version="currentVersion" :editing="editing" :visual="visual" :inert="savingVersion || undefined"
+          :on-field="updateField" :on-move="moveModule" :on-select="selectBlock" :selected="selectedBlock" :on-drop="dropBlock" :on-add="addContent" :on-remove="removeContent" :disabled="savingVersion" />
         <div v-else class="workspace-empty version-empty">
           <h3>{{ hasGenerated ? '选择一个简历版本' : '招聘要求已保存' }}</h3>
           <p>{{ hasGenerated ? '从左侧版本列表选择简历。' : '点击上方“确认生成简历”，创建此职位的第一份简历。' }}</p>
@@ -867,7 +932,7 @@ async function refreshInterviewView() { await refreshInterviews(); }
       </template>
     </section>
 
-    <aside v-if="showAppearance" class="card appearance appearance-panel"
+    <aside v-if="showAppearance" class="card appearance appearance-panel" :inert="savingVersion || undefined"
       aria-labelledby="appearance-heading" @keydown.esc.stop="closeAppearance">
       <div class="appearance-title section-heading">
         <h2 id="appearance-heading">排版设置</h2>
@@ -876,26 +941,10 @@ async function refreshInterviewView() { await refreshInterviews(); }
           <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 5l8 8M13 5l-8 8" /></svg>
         </button>
       </div>
-      <section class="appearance-section"><h3>简历模板</h3><div id="template-cards" class="template-cards" role="group" aria-label="简历模板">
-        <button v-for="item in templates" :key="item.id" class="template-card" :class="{ selected: visual.template_id === item.id }"
-          type="button" :aria-pressed="visual.template_id === item.id" :disabled="!currentVersion || savingVersion" @click="updateVisual('template_id', item.id)">
-          <span class="template-miniature" :class="item.id" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span>{{ item.name }}</span>
-        </button>
-      </div></section>
-      <section class="appearance-section"><h3>主题配色</h3><div id="color-swatches" class="color-swatches" role="group" aria-label="主题颜色">
-        <button v-for="(item, index) in colors" :key="item.value" type="button" class="color-swatch"
-          :class="{ selected: visual.color?.toLowerCase() === item.value.toLowerCase() }"
-          :style="{ '--swatch-position': `${index * 20}%` }" :aria-label="item.name" :aria-pressed="visual.color?.toLowerCase() === item.value.toLowerCase()"
-          :title="item.name" :disabled="!currentVersion || savingVersion || visual.template_id === 'template-04'" @click="updateVisual('color', item.value)"><span class="color-swatch-dot" aria-hidden="true" /><span class="color-swatch-name">{{ item.name }}</span></button>
-      </div></section>
-      <section class="appearance-section"><h3>排版细节</h3><div id="width-options" class="width-options" role="group" aria-label="页面宽度">
-        <button v-for="item in widths" :key="item.value" type="button" :class="{ selected: visual.page_width === item.value }"
-          :aria-pressed="visual.page_width === item.value" :title="item.width" :aria-label="`${item.name}（${item.width}）`" :disabled="!currentVersion || savingVersion" @click="updateVisual('page_width', item.value)">{{ item.name }}</button>
-      </div></section>
+      <BuilderSettings v-if="currentVersion" :settings="layout" :selected="selectedBlock" @select="selectBlock" @visible="toggleBlock" @move="moveModule" @column="setColumn" @setting="setStyle" @layout="setLayout" @reset="resetStyle" />
       <footer class="appearance-save-actions">
         <p v-if="saveFeedback" class="hint" :class="{ error: saveFeedback.error }" role="status">{{ saveFeedback.text }}</p>
-        <p v-else class="hint">{{ dirty ? '排版修改尚未保存。' : `当前版本 V${currentVersion?.number}` }}</p>
+        <p v-else class="hint">{{ dirty ? '当前修改尚未保存。' : `当前版本 V${currentVersion?.number}` }}</p>
         <button type="button" :disabled="savingVersion || !dirty || !storedVersion" @click="saveVersion(false)">
           {{ savingVersion ? '正在保存…' : '保存修改' }}
         </button>

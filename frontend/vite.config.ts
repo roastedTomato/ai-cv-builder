@@ -12,6 +12,7 @@ export default defineConfig(({ command }) => ({
     lib: {
       entry: fileURLToPath(new URL('./src/main.ts', import.meta.url)),
       name: 'CvBuilderApp',
+      cssFileName: 'style',
       formats: ['iife'],
       fileName: () => 'app.js',
     },
